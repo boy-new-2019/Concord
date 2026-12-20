@@ -1,0 +1,58 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
+<title>合议 · Concord</title><style>/*STYLE*/</style></head>
+<body data-mode="__DUET_MODE__">
+<div id="shell">
+<aside>
+<div class="brand">/*LOGO*/<div>合议<small>Concord</small></div></div>
+<button class="primary new" data-do="new"><i data-icon="plus"></i>新建任务</button>
+<div class="hhead">任务记录<button class="icon" title="打开记录文件夹" data-do="root"><i data-icon="folder"></i></button></div>
+<div id="history"></div>
+<div class="bottom">
+<button data-do="demo"><i data-icon="play"></i>离线演示</button>
+<button data-do="settings"><i data-icon="settings"></i>连接设置<span class="version">v1.0</span></button>
+</div>
+<div id="sideGrip" class="grip" role="separator" aria-orientation="vertical" aria-label="调整任务栏宽度" tabindex="0" title="拖动调整任务栏，双击恢复默认"></div>
+</aside>
+<div id="right"><header><div class="row"><button id="sideToggle" class="icon" title="收起或展开任务栏" aria-label="收起或展开任务栏" data-do="side"><i data-icon="sidebar"></i></button><div id="crumb">工作台</div></div><div class="row"><button id="health" data-do="settings">检测连接中</button><span class="sep"></span><button data-do="help"><i data-icon="help"></i>使用指南</button></div></header>
+<main id="main">
+<section id="home">
+<div class="intro"><h1>新建协作任务</h1><p>Codex 与 Antigravity 独立作答，交换意见，逐轮完善。</p></div>
+<div class="modes">
+<button data-do="discuss" class="mode selected"><div class="glyph"><i data-icon="chat"></i></div><div><b>双向研讨</b><small>交叉质询，形成可验证的结论</small></div><em></em></button>
+<button data-do="write" class="mode"><div class="glyph"><i data-icon="pen"></i></div><div><b>协同写作</b><small>独立成稿，互相评审与润色</small></div><em></em></button>
+</div>
+<div class="pairbox box">
+<div class="line bundleBar">
+<div class="row"><i data-icon="link"></i><b>会话组合</b><select id="groups" aria-label="加载保存的会话组合"><option>自定义</option></select><span id="dirty" class="badge warn" hidden>已修改</span></div>
+<div class="row"><button class="tiny" data-do="reloadModels" title="重新获取两端的可用模型和推理强度">刷新模型</button><button class="tiny accent" data-do="saveGroup">保存组合</button><button class="tiny" data-do="manage">管理</button></div>
+</div>
+<div class="channels">
+<div><button class="pin" data-do="pin" data-i="0"></button><div id="choices0" class="choiceLine"></div></div>
+<div><button class="pin" data-do="pin" data-i="1"></button><div id="choices1" class="choiceLine"></div></div>
+</div>
+<div id="modelsNote" hidden></div>
+</div>
+<div class="grid">
+<div class="formbox box">
+<div class="line"><h2 id="fieldLabel">议题与要求</h2><button class="tiny accent" data-do="example"><i data-icon="spark"></i>填入示例</button></div>
+<div class="editor"><textarea id="brief" maxlength="60000" spellcheck="false"></textarea>
+<div id="files"></div>
+<div class="line tools"><button class="tiny" data-do="add" title="支持 PDF、DOCX、MD、TXT、TeX、Bib、CSV、JSON"><i data-icon="clip"></i>添加材料</button><small id="count">0 字</small></div></div>
+<div class="prefs"><div><div class="row"><b>迭代轮数</b><span id="roundhelp" class="tip" title="1 到 10 轮，每轮含两份评审与两份修订。"><i data-icon="info"></i></span></div>
+<div class="stepper"><button data-do="minus" aria-label="减少轮数"><i data-icon="minus"></i></button><strong id="rounds">5</strong><button data-do="plus" aria-label="增加轮数"><i data-icon="plus"></i></button></div></div>
+<div><div class="row"><b id="lead">汇总方</b><span class="tip" title="负责合并最新的两份结果。双方都会独立审查合并后的同一版本。"><i data-icon="info"></i></span></div>
+<select id="editor"><option value="0">Codex</option><option value="1">Antigravity</option></select></div></div>
+<div class="line launch"><span id="calls"></span><button class="primary" id="start" data-do="start">开始研讨<i data-icon="arrow"></i></button></div>
+</div>
+<div class="flow box">
+<div class="pair"><div id="pairArt"></div><div class="line"><h2>协作流程</h2><button class="icon" data-do="settings" title="设置两方连接"><i data-icon="sliders"></i></button></div><div id="peers"></div></div>
+<div id="timeline"></div>
+</div></div>
+<p class="privacy"><i data-icon="shield"></i>正式运行时，任务、材料与双方答复会在两端共享。记录保存在本机。</p>
+</section>
+<section id="task" hidden></section>
+</main></div></div>
+<dialog id="modal"></dialog><div id="toast"></div>
+<script nonce="__NONCE__">/*MD*/</script><script nonce="__NONCE__">/*KATEX*/</script>
+<script nonce="__NONCE__">/*SCRIPT*/</script></body></html>
