@@ -1,4 +1,4 @@
-/* Concord v1.1 — shared shell, setup and reading surfaces */
+/* Concord v1.2 — shared shell, setup and reading surfaces */
 :root{--ink:#1d2540;--soft:#626d85;--muted:#65708b;--line:#e0e4ef;--green:#4654c8;--tint:#eef0ff;--page:#f6f7fc;--jade:#0c816f;--shadow:0 3px 10px #24296505}
 body{color-scheme:light;background:var(--page)}
 button:hover,button.accent:hover,.hist:hover,.bundleBar .accent:hover{background:#e9edff;color:#3743a6}
@@ -147,3 +147,32 @@ dialog:has(.pinSwitch) .foot button:first-child{margin-right:auto;color:var(--so
  .pinSwitch{margin-bottom:10px}
  #projectList,#localIds{height:clamp(150px,calc(85vh - 352px),300px)}
 }
+
+/* Desktop and CLI creation modes. */
+.projectMode{display:flex;gap:6px;margin:0 0 14px}
+.projectMode button{border:1px solid var(--line);color:var(--soft);padding:6px 14px}
+.projectMode button[aria-pressed=true]{background:var(--tint);color:var(--green);border-color:currentColor}
+#projectSelection[hidden],#agSetup[hidden]{display:none}
+#projectSelection #projectList{height:clamp(128px,calc(80vh - 370px),353px)}
+#agSetup h3{margin:18px 0 3px;overflow-wrap:anywhere}
+#agSetup p{margin:12px 0;line-height:1.75}
+#agSetup .setupId,#sidecarHint{font-size:12px;color:var(--soft);overflow-wrap:anywhere}
+#sidecarHint{max-width:72%}
+.starter{background:var(--tint);display:flex;gap:16px;align-items:center;justify-content:space-between;padding:13px 16px;border-radius:10px}
+.starter button{flex:none;background:white}
+#starterText{font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.candidateHead{margin:16px 0 4px;gap:10px}
+#candidateState{font-weight:550;color:var(--soft);font-size:13px;overflow-wrap:anywhere}
+#candidates{overflow:auto;max-height:clamp(95px,20vh,248px);border-radius:9px}
+#candidates:not(:empty){border:1px solid var(--line)}
+
+/* Running tasks and queue. */
+.taskCounts,.pastHeading{display:flex;gap:7px;flex-wrap:wrap;margin:4px 6px 9px;color:var(--soft);font-size:12px}
+.taskCounts b{padding:3px 9px;border-radius:8px;background:#e1f5ef;color:#06755f;font-weight:600}
+.taskCounts b+b,.queueNote{background:#fff3dd;color:#885610}
+.pastHeading{margin-top:15px;border-top:1px solid var(--line);padding:14px 0 0 4px}
+.hist.running,.hist.queued{box-shadow:inset 3px 0 #26a989;background-color:#f3faf8;margin-bottom:6px}
+.hist.queued{box-shadow:inset 3px 0 #db9b31;background-color:#fffaf0}
+.hist.running.active,.hist.queued.active,.hist.running:hover,.hist.queued:hover{background-color:#e9edff}
+.hist small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:5px;font-size:12px;color:#087964}
+.hist.queued small{color:#88621b}

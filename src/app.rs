@@ -27,7 +27,7 @@ pub struct App {
     pub reader: bool,
     pub tx: Output,
     pub settings: Options,
-    pub active: Option<(String, Arc<runner::Control>)>,
+    pub tasks: crate::scheduler::Scheduler,
     pub quitting: bool,
     pub generation: Arc<AtomicUsize>,
     pub selection: String,
@@ -50,7 +50,7 @@ impl App {
             reader,
             tx,
             settings,
-            active: None,
+            tasks: Default::default(),
             quitting: false,
             generation: Default::default(),
             selection: String::new(),
@@ -65,11 +65,14 @@ impl App {
     fn history(&mut self, force: bool) {
         let (mut items, bad) = catalog::history();
         for v in &mut items {
-            if !self.reader
-                && v["status"] == "running"
-                && !self.active.as_ref().is_some_and(|a| v["id"] == a.0)
-            {
-                v["status"] = json!("paused")
+            if self.reader {
+                continue;
+            }
+            let id = field(v, "id");
+            if self.tasks.queued(id) {
+                v["status"] = json!("queued");
+            } else if v["status"] == "running" && !self.tasks.active(id) {
+                v["status"] = json!("paused");
             }
         }
         let data = json!({"items":items,"bad":bad});
@@ -126,52 +129,121 @@ impl App {
             }
         });
     }
-    fn start(&mut self, mut j: Job, only: bool) -> Result<()> {
-        ensure!(self.active.is_none(), "已有任务运行中，请先暂停");
+    fn start(&mut self, mut j: Job, only: bool, fresh: bool) -> Result<()> {
+        ensure!(!self.quitting, "正在退出，无法启动新任务");
+        self.tasks.check_new(&j.id)?;
         ensure!(
             !j.finished() && (!only || j.retryable()),
             "当前步骤无法继续或无需补取"
         );
         j.codex_only = only;
         j.options = self.settings.with_models(&j.options);
-        catalog::bind(&mut j)?;
-        let ctl = Arc::new(runner::Control::default());
-        j.status = "running".into();
-        j.issue = None;
-        j.persist()?;
-        self.active = Some((j.id.clone(), ctl.clone()));
-        self.send("show", json!(j));
+        if self.tasks.blocked(&j) {
+            ensure!(!only, "Codex 会话正被占用，请等原任务结束再单独重试");
+            // Save as paused on disk for compatibility. Only the live scheduler
+            // has permission to convert a waiting job into an active job.
+            j.status = "paused".into();
+            j.issue = None;
+            j.persist()?;
+            j.status = "queued".into();
+            self.tasks.enqueue(j.clone());
+        } else {
+            self.launch(&mut j)?;
+        }
+        self.send(if fresh { "submitted" } else { "show" }, json!(j));
         self.history(true);
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                runner::run(&mut j, &ctl, |j| {
-                    j.persist()?;
-                    emit(&tx, "update", json!(j));
-                    Ok(())
-                })
-            }));
-            match r {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => emit(&tx, "error", json!(process::short(&format!("{e:#}")))),
-                Err(_) => emit(
-                    &tx,
-                    "error",
-                    json!("执行线程异常退出，已保留上次保存的答复"),
-                ),
-            }
-            emit(&tx, "idle", json!(j.id));
-        });
         Ok(())
     }
-    pub fn idle(&mut self) {
-        self.active = None;
-        self.history(true)
-    }
-    pub fn stop(&self, pause: bool) {
-        if let Some((_, c)) = &self.active {
-            if pause { &c.pause } else { &c.cancel }.store(true, Ordering::Release)
+    fn launch(&mut self, j: &mut Job) -> Result<()> {
+        catalog::bind(j)?;
+        let ctl = self.tasks.admit(j)?;
+        j.status = "running".into();
+        j.issue = None;
+        if let Err(e) = j.persist() {
+            self.tasks.release(&j.id);
+            return Err(e);
         }
+        let tx = self.tx.clone();
+        let sessions = self.tasks.sessions.clone();
+        let mut task = j.clone();
+        let worker = thread::Builder::new()
+            .name(format!("task-{}", j.id))
+            .spawn(move || {
+                let j = &mut task;
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runner::run(j, &ctl, |j| {
+                        sessions.claim(j)?;
+                        j.persist()?;
+                        emit(&tx, "update", json!(j));
+                        Ok(())
+                    })
+                }));
+                let issue = match r {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(process::short(&format!("{e:#}"))),
+                    Err(_) => Some("执行线程异常退出，已保留上次保存的答复".into()),
+                };
+                if let Some(msg) = issue {
+                    j.status = "failed".into();
+                    j.issue = Some(msg);
+                    if j.persist().is_err() {
+                        emit(
+                            &tx,
+                            "workerError",
+                            json!(format!("「{}」无法保存，请检查任务目录。", j.title)),
+                        );
+                    }
+                    emit(&tx, "update", json!(j));
+                }
+                emit(&tx, "idle", json!({"id":j.id,"finished":j.finished()}));
+            });
+        if let Err(e) = worker {
+            self.tasks.release(&j.id);
+            j.status = "paused".into();
+            j.persist()?;
+            return Err(e.into());
+        }
+        Ok(())
+    }
+    fn park(&self, mut j: Job, reason: Option<String>) {
+        j.status = if reason.is_some() { "failed" } else { "paused" }.into();
+        j.issue = reason;
+        if let Err(e) = j.persist() {
+            self.send("workerError", json!(process::short(&e.to_string())))
+        }
+        self.send("update", json!(j));
+    }
+    fn advance_queue(&mut self) {
+        if self.quitting {
+            return;
+        }
+        while let Some(mut j) = self.tasks.next() {
+            if let Err(e) = self.launch(&mut j) {
+                let held = self.tasks.hold_shared(&j.pins);
+                self.park(j, Some(process::short(&format!("{e:#}"))));
+                for q in held {
+                    self.park(q, Some("共用会话的前一任务启动失败，请核对后继续。".into()));
+                }
+            } else {
+                // Never navigate away from another task or overwrite a new draft.
+                self.send("update", json!(j));
+            }
+        }
+    }
+    pub fn idle(&mut self, id: &str, finished: bool) {
+        let Some(pins) = self.tasks.release(id) else {
+            return;
+        };
+        if !finished {
+            for q in self.tasks.hold_shared(&pins) {
+                self.park(
+                    q,
+                    Some("共用会话的前一任务未正常完成，请核对后再继续。".into()),
+                );
+            }
+        }
+        self.advance_queue();
+        self.history(true);
     }
     pub fn dispatch(&mut self, v: Value) -> Result<()> {
         let cmd = field(&v, "cmd");
@@ -189,7 +261,15 @@ impl App {
         if cfg!(feature = "ui-test")
             && !matches!(
                 cmd,
-                "ready" | "show" | "start" | "history" | "saveView" | "pause" | "stop"
+                "ready"
+                    | "show"
+                    | "start"
+                    | "history"
+                    | "saveView"
+                    | "pause"
+                    | "stop"
+                    | "resume"
+                    | "cancelQueue"
             )
         {
             return Ok(());
@@ -240,6 +320,29 @@ impl App {
                         "projects",
                         json!({"seat":i,"ticket":ticket,"items":items,"error":error}),
                     );
+                });
+            }
+            "desktopScan" => {
+                let tx = self.tx.clone();
+                let p: crate::projects::Project = serde_json::from_value(v["project"].clone())?;
+                thread::spawn(move || {
+                    let result = (|| -> Result<Value> {
+                        if v["baseline"] == true {
+                            crate::projects::resolve(1, &p)?;
+                            return Ok(json!({"previous":crate::projects::ag_baseline()?}));
+                        }
+                        let marker = field(&v, "marker");
+                        ensure!(
+                            marker.len() == 12 && marker.bytes().all(|c| c.is_ascii_hexdigit()),
+                            "无效的开场标识"
+                        );
+                        Ok(json!({"items":crate::projects::ag_candidates(&p,marker)?}))
+                    })();
+                    let mut data = result.unwrap_or_else(|e| json!({"error":e.to_string()}));
+                    data["ticket"] = v["ticket"].clone();
+                    data["serial"] = v["serial"].clone();
+                    data["projectId"] = json!(p.id);
+                    emit(&tx, "desktopScan", data);
                 });
             }
             "sessions" => {
@@ -336,7 +439,8 @@ impl App {
                     }
                 };
                 j.init()?;
-                self.start(j, false)?
+                ensure!(!j.dir()?.exists(), "任务编号已占用，请重新提交");
+                self.start(j, false, true)?
             }
             "show" => {
                 let mut j = Job::read(id)?;
@@ -344,7 +448,9 @@ impl App {
                     self.selection = id.into();
                     self.last = None
                 } else {
-                    if j.status == "running" && !self.active.as_ref().is_some_and(|a| a.0 == id) {
+                    if self.tasks.queued(id) {
+                        j.status = "queued".into()
+                    } else if j.status == "running" && !self.tasks.active(id) {
                         j.status = "paused".into()
                     }
                     if !j.demo
@@ -367,10 +473,19 @@ impl App {
                 }
                 self.send("show", json!(j))
             }
+            "cancelQueue" => {
+                let j = self
+                    .tasks
+                    .cancel_wait(id)
+                    .ok_or_else(|| anyhow::anyhow!("排队已结束，请核对当前任务状态"))?;
+                self.park(j, None);
+                self.advance_queue();
+                self.history(true);
+                self.send("notice", json!("已取消排队，任务保留为已暂停"));
+            }
             "pause" | "stop" => {
-                if self.active.as_ref().is_some_and(|a| a.0 == id) {
-                    let pause = cmd == "pause";
-                    self.stop(pause);
+                let pause = cmd == "pause";
+                if self.tasks.stop(id, pause) {
                     self.send(
                         "notice",
                         json!(if pause {
@@ -381,7 +496,7 @@ impl App {
                     )
                 }
             }
-            "resume" | "retryCodex" => self.start(Job::read(id)?, cmd == "retryCodex")?,
+            "resume" | "retryCodex" => self.start(Job::read(id)?, cmd == "retryCodex", false)?,
             "copy" | "invite" => {
                 let text = if cmd == "invite" {
                     runner::invite(&Job::read(id)?, i)?
@@ -399,6 +514,17 @@ impl App {
                         }),
                     )
                 }
+            }
+            "openCodex" => {
+                let j = Job::read(id)?;
+                let pin = &j.pins[0];
+                ensure!(
+                    !j.demo && j.status != "running" && catalog::exists(pin, 0, "cli"),
+                    "请等待任务停止，并核对 Codex 会话"
+                );
+                Command::new(process::system("../explorer.exe"))
+                    .arg(format!("codex://threads/{pin}"))
+                    .spawn()?;
             }
             "folder" => {
                 let p = if id.is_empty() {

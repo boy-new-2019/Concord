@@ -231,6 +231,65 @@ impl Rpc {
         }
     }
 }
+
+// Create only the empty project thread through App Server. Once the server
+// releases the writer, exec resume keeps the original source, project and ID.
+// Never fall back to a fresh exec thread on a desktop initialization error.
+pub fn prepare_project(j: &mut Job, publish: &impl Fn(&mut Job) -> Result<()>) -> Result<()> {
+    if j.demo || !crate::projects::desktop(j, 0) || !j.pins[0].is_empty() {
+        return Ok(());
+    }
+    let p = crate::projects::resolve(0, j.projects[0].as_ref().unwrap())?;
+    let mut rpc = Rpc::new(&j.options)?;
+    let mut params = json!({"cwd":p.root,"projectId":p.id,"ephemeral":false,
+        "approvalPolicy":"never","sandbox":"read-only","historyMode":"paginated","threadSource":"user"});
+    if !j.options.model_c.is_empty() {
+        params["model"] = json!(j.options.model_c);
+    }
+    if !j.options.effort_c.is_empty() {
+        params["config"] = json!({"model_reasoning_effort":j.options.effort_c});
+    }
+    let started = rpc
+        .call("thread/start", params)
+        .context("无法创建 Codex 桌面会话，未改用 CLI 新建")?;
+    let t = &started["thread"];
+    let id = field(t, "id");
+    ensure!(
+        valid(id)
+            && t["source"] == "vscode"
+            && t["projectId"] == p.id
+            && t["ephemeral"] == false
+            && t["threadSource"] == "user"
+            && t["historyMode"] == "paginated",
+        "Codex 未确认创建可续接的项目桌面会话，未下发任务"
+    );
+    let title = format!(
+        "合议 {} · {} · {}",
+        j.created
+            .replace(':', "")
+            .chars()
+            .take(15)
+            .collect::<String>(),
+        if j.writing {
+            "协同写作"
+        } else {
+            "双向研讨"
+        },
+        j.id.rsplit('-').next().unwrap_or_default()
+    );
+    rpc.call("thread/name/set", json!({"threadId":id,"name":title}))
+        .context("无法保存 Codex 桌面会话标题，未下发任务")?;
+    drop(rpc);
+    ensure!(
+        crate::projects::verify_codex(&p, id)? == title && crate::catalog::exists(id, 0, "cli"),
+        "Codex 桌面会话未完成保存，未下发任务"
+    );
+    j.pins[0] = id.to_owned();
+    j.captions[0] = format!("{} / {}", p.name, title);
+    // Durable checkpoint before sending anything to either client.
+    publish(j)
+}
+
 fn withdraw(s: &Step, id: &str, o: &Options) -> Result<bool> {
     let mut rpc = Rpc::new(o)?;
     let v = rpc.call("thread/queue/list", json!({"threadId":id,"limit":20}))?;

@@ -402,19 +402,20 @@ pub fn run(reader: bool) -> Result<()> {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == CLOSE_REQUEST && msg.hwnd == h {
-                if app.active.is_none() {
+                let (running, queued) = app.tasks.counts();
+                if running == 0 && queued == 0 {
                     break;
                 }
                 if !app.quitting
                     && MessageBoxW(
                         h,
-                        wide("任务正在进行。中断本步并退出吗？已完成的答复会保留。").as_ptr(),
+                        wide(&format!("正在运行 {running} 个任务，排队 {queued} 个。中断所有运行任务并退出吗？排队任务将暂停，已完成的答复会保留。")).as_ptr(),
                         wide("合议").as_ptr(),
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
                     ) == IDYES
                 {
                     app.quitting = true;
-                    app.stop(false)
+                    app.tasks.stop_all()
                 }
             }
             TranslateMessage(&msg);
@@ -466,8 +467,8 @@ pub fn run(reader: bool) -> Result<()> {
             app.tick();
             for (kind, data) in messages.try_iter() {
                 if kind == "idle" {
-                    app.idle();
-                    if app.quitting {
+                    app.idle(crate::model::field(&data, "id"), data["finished"] == true);
+                    if app.quitting && app.tasks.counts() == (0, 0) {
                         PostMessageW(h, WM_CLOSE, 0, 0);
                     }
                 }

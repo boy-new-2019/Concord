@@ -10,6 +10,7 @@ const shortId=id=>id.slice(0,8)+'…'+id.slice(-6);
 const byRoute={cli:'自动调用',app:'桌面原会话',manual:'手动接入'};
 const opt=(v,t,active=false)=>'<option value="'+esc(v)+'" '+(active?'selected':'')+'>'+esc(t)+'</option>';
 const labelFor=x=>(x.project||'未归类')+' / '+(x.title||'未命名会话');
+const originFor=x=>pinSeat?(x.route==='app'?'桌面':'CLI'):x.source==='exec'?'Codex CLI · exec':x.source==='vscode'?'Codex 桌面':'Codex';
 const currentPair=()=>groups.find(x=>x.id===groupId);
 const levels=['none','minimal','low','medium','high','xhigh','max','ultra','persistent'];
 const levelLabels={none:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高',ultra:'超高',persistent:'持续'};
@@ -36,7 +37,7 @@ function drawPins(){
  const dirty=groupChanged();$('#dirty').hidden=!dirty;
  $('[data-do=saveGroup]').textContent=groupId?'另存 / 更新':'保存组合';
  $$('.pin').forEach((el,i)=>{
-  const label=projects[i]?'新会话 · '+projects[i].name:pins[i]?(captions[i]||shortId(pins[i])):desk(i)?'手动接入':'选择会话或新建';
+  const label=projects[i]?captions[i]:pins[i]?(captions[i]||shortId(pins[i])):desk(i)?'手动接入':'选择会话或新建';
   el.title=projects[i]?label+'\n'+projectInfo(projects[i]):pins[i]?label+'\n'+pins[i]:'选择已有会话，或在已有项目中新建会话';
   el.innerHTML=who(i)+'<span class="'+(pins[i]||projects[i]?'hasPin':'')+'">'+esc(label)+'</span>'+icon('next');
  });
@@ -85,6 +86,7 @@ $('#groups').onchange=e=>setPair(groups.find(g=>g.id===e.target.value));
 function bridgeUI(){
  const el=$('#bridgeState');if(!el)return;
  el.innerHTML=bridge.online?'<span class="dot green"></span> 桌面组件已连接':(bridge.installed?'使用桌面原会话，请在 Antigravity → 自动化 中启用「合议 Concord」（旧版登记名为「合议 Duet」）。':'使用桌面原会话需先登记 Sidecar，CLI 会话无需此组件。')+(!bridge.installed?btn('install','登记组件','outline tiny'):'')+btn('bridge','重新检测','tiny accent');
+ if(scan){$('#sidecarHint').innerHTML=bridge.online?'<span class="dot green"></span> 桌面组件已连接':el.innerHTML;drawNewMode()}
 }
 function updateProjects(){
  const filter=$('#projectFilter'),prior=filter.value;
@@ -97,7 +99,7 @@ function drawOptions(){
  $('#total').textContent=filtered.length+' 条';
  $('#localIds').innerHTML=filtered.map(x=>btn('usePin',
    '<div class="sessionLine"><em>'+esc(x.project)+'</em><b>'+esc(x.title)+'</b>'+(x.child?'<small>子会话</small>':x.preview?'<small>摘要</small>':'')+'</div>'+
-   '<div class="sessionMeta"><small>'+esc(x.stamp)+' · '+(pinSeat?(x.route==='app'?'桌面':'CLI'):'Codex')+'</small><code>'+esc(x.id)+'</code></div>',
+   '<div class="sessionMeta"><small>'+esc(x.stamp)+' · '+originFor(x)+'</small><code>'+esc(x.id)+'</code></div>',
    'choice '+(selection?.id===x.id&&selection.route===x.route?'chosen':''),
    'title="'+esc(labelFor(x))+'" data-id="'+x.id+'" data-target="'+x.route+'"')).join('')||'<p>'+(loaded?'无匹配会话。可清空项目筛选，或检查会话是否在本机。':'正在读取本机会话…')+'</p>';
  $('#picked').textContent=selection?labelFor(selection):'选择会话，或粘贴完整 ID';
@@ -112,9 +114,8 @@ function showPicker(fresh){
  $('#newSession').hidden=!fresh;$('#existingSession').hidden=fresh;
  $('[data-do=existingSession]').setAttribute('aria-pressed',String(!fresh));
  $('[data-do=newSession]').setAttribute('aria-pressed',String(fresh));
- const confirm=$('[data-do=setPin]');
- confirm.textContent=fresh?'使用新会话':'确定';
- confirm.disabled=fresh&&!projectPick;
+ if(!fresh)stopScan();
+ drawNewMode();
  $(fresh?'#projectSearch':'#pinValue').focus();
 }
 function drawProjectList(){
@@ -128,7 +129,7 @@ function drawProjectList(){
    'projectChoice','aria-pressed="'+selected+'" data-i="'+projectRows.indexOf(p)+'" title="'+esc(projectInfo(p))+'"');
  }).join('')||'<p>'+esc(empty)+'</p>';
  $('#projectCount').textContent=projectReady?rows.length+' 项':'';
- if(choosingProject())$('[data-do=setPin]').disabled=!projectPick;
+ if(choosingProject())drawNewMode();
 }
 function receiveProjects(data){
  if(modalType!=='pin'||data.seat!==pinSeat||data.ticket!==pickerTicket)return;
@@ -137,14 +138,80 @@ function receiveProjects(data){
  projectPick=projectRows.find(p=>sameProject(p,projects[pinSeat]))||null;
  drawProjectList();
 }
-function useProject(){
+
+// Antigravity's new-conversation command targets the sidecar's own project.
+// Capture the desktop baseline before showing the starter, then require a
+// positive confirmation of the exact new ID in the requested project.
+let nativeProject=true,scan=null,scanSerial=0;
+function stopScan(){
+ clearTimeout(scan?.timer);scan=null;
+}
+function drawNewMode(){
+ const fresh=choosingProject(),confirm=$('[data-do=setPin]');
+ if(!fresh){confirm.textContent='确定';confirm.disabled=false;return}
+ $('#projectSelection').hidden=!!scan;$('#agSetup').hidden=!scan;
+ for(const el of $$('.projectMode button'))el.setAttribute('aria-pressed',String((el.dataset.target==='desktop')===nativeProject));
+ $('#createHint').textContent=nativeProject?(pinSeat?'下一步在所选项目里发送一次开场白，合议识别新会话后即可接入。需启用桌面组件。':'确认开始后，自动在所选项目内创建并命名 Codex 桌面会话。首轮后可在桌面端按标题查找。'):
+ '由命令行自动创建，会话可能不显示在桌面版。'+(pinSeat?'通过项目 ID 关联。':'在选定的工作目录中启动。');
+ confirm.textContent=scan?'绑定桌面会话':nativeProject&&pinSeat?'下一步':nativeProject?'使用新会话':'使用 CLI 新会话';
+ confirm.disabled=scan?(!scan.selected||!bridge.online||!!scan.error):!projectPick;
+}
+function prepareDesktop(){
+ const bytes=crypto.getRandomValues(new Uint8Array(6));
+ const marker=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
+ scan={marker,previous:null,items:[],selected:'',serial:++scanSerial,waiting:false,
+  starter:'合议 '+marker+'。请只回复「就绪」，不要执行操作或访问文件。'};
+ $('#agSetup').innerHTML='<div class="line">'+btn('backProjects','‹ 返回项目','tiny accent')+'<div id="sidecarHint"></div></div>'+
+  '<h3>在 Antigravity 桌面版打开「'+esc(projectPick.name)+'」</h3><small class="setupId">'+esc(projectInfo(projectPick))+'</small>'+
+  '<p>新建对话，粘贴并发送下方开场白。仅含随机标识，会使用一次模型额度。等回复结束后，回到这里确认会话。</p>'+
+  '<div class="starter"><span id="starterText">正在核对已有会话…</span>'+btn('copyStarter',icon('copy')+'复制开场白','outline tiny','disabled')+'</div>'+
+  '<div class="line candidateHead"><b id="candidateState" role="status"></b>'+btn('scanNow','刷新','tiny accent')+'</div><div id="candidates"></div>';
+ drawNewMode();bridgeUI();requestScan();
+}
+function requestScan(){
+ if(!scan||scan.waiting)return;
+ clearTimeout(scan.timer);scan.waiting=true;
+ post('desktopScan',{ticket:pickerTicket,serial:scan.serial,project:projectPick,baseline:!scan.previous,marker:scan.marker});
+}
+function receiveScan(x){
+ if(!scan||modalType!=='pin'||pinSeat!==1||x.ticket!==pickerTicket||x.serial!==scan.serial||x.projectId!==projectPick.id)return;
+ scan.waiting=false;scan.error=x.error||'';
+ if(x.previous){
+  scan.previous=new Set(x.previous);
+  $('#starterText').textContent=scan.starter;
+  $('[data-do=copyStarter]').disabled=false;
+ }
+ const old=scan.items;
+ if(x.items&&scan.previous){
+  scan.items=x.items.filter(item=>!scan.previous.has(item.id));
+  if(!scan.items.some(item=>item.id===scan.selected))scan.selected='';
+  const matches=scan.items.filter(item=>item.matched);
+  if(!scan.selected&&matches.length===1)scan.selected=matches[0].id;
+ }
+ if(scan.error){scan.items=[];scan.selected=''}
+ if(JSON.stringify(old)!==JSON.stringify(scan.items))drawCandidates();
+ $('#candidateState').textContent=scan.error||(scan.items.length?'请核对标题和时间，点选新会话后绑定':'等待该项目内的新会话结束首轮…');
+ drawNewMode();
+ if(!scan.error)scan.timer=setTimeout(requestScan,2500);
+}
+function drawCandidates(){
+ $('#candidates').innerHTML=scan.items.map((x,i)=>btn('pickDesktop',icon('history')+
+   '<div><b>'+esc(x.title||'未命名会话')+'</b><small>'+(x.matched?'标识匹配 · ':'')+esc(x.stamp)+' · '+esc(x.id)+'</small></div>',
+   'projectChoice','data-i="'+i+'" aria-pressed="'+(scan.selected===x.id)+'"')).join('');
+}
+function commitProject(){
  if(!projectPick||!projectReady)return;
- projects[pinSeat]=projectPick;
- pins[pinSeat]='';routes[pinSeat]='cli';captions[pinSeat]=projectPick.name+' / 新会话';
+ if(nativeProject&&pinSeat&&!scan){prepareDesktop();return}
+ const item=scan?.items.find(x=>x.id===scan.selected);
+ if(scan&&(!bridge.online||!item||scan.error))return;
+ projects[pinSeat]={...projectPick,desktop:nativeProject};
+ pins[pinSeat]=item?.id||'';routes[pinSeat]=item?'app':'cli';
+ captions[pinSeat]=projectPick.name+' / '+(item?(item.title||'桌面新会话'):nativeProject?'桌面新会话':'CLI 新会话');
  close();drawModels();
 }
 function pinPanel(i){
  pinSeat=i;options=[];loaded=false;selection=null;
+ nativeProject=!projects[i]||!!projects[i].desktop;
  projectRows=[];projectReady=false;projectPick=null;projectError='';
  const ticket=++pickerTicket;
  modal(names[i]+' 会话',
@@ -152,18 +219,18 @@ function pinPanel(i){
  '<div id="existingSession"><div class="findbar"><select id="projectFilter" aria-label="按项目筛选"><option value="">全部项目</option></select><input id="pinValue" autocomplete="off" spellcheck="false" placeholder="搜索项目、会话名称、ID 或日期"></div>'+
  (i?'<div id="bridgeState" class="notes">检测桌面组件中…</div>':'')+
  '<div class="line pickTools"><label><input type="checkbox" id="otherIds">显示子会话及未命名记录</label><small id="total"></small></div><div id="localIds">正在读取会话…</div><div class="selectedLine" id="picked"></div></div>'+
- '<div id="newSession" hidden><div class="projectSearch"><input id="projectSearch" autocomplete="off" spellcheck="false" aria-label="搜索已有项目" placeholder="搜索项目名称、'+(i?'项目 ID':'工作目录')+'"><small id="projectCount"></small></div>'+
- '<div id="projectList">正在读取本机项目…</div><div class="projectHint">'+icon('info')+'<span>确认下发任务时，'+(i?'Antigravity CLI 会按项目 ID':'Codex 会在所选目录')+'创建新会话，后续各轮沿用同一会话。'+(desk(i)?'本次将使用自动调用。':'')+'</span></div></div>',
+ '<div id="newSession" hidden><div id="projectSelection"><div class="projectMode">'+btn('modeProject','桌面新会话','','data-target="desktop"')+btn('modeProject','CLI 新会话','','data-target="cli"')+'</div><div class="projectSearch"><input id="projectSearch" autocomplete="off" spellcheck="false" aria-label="搜索已有项目" placeholder="搜索项目名称、'+(i?'项目 ID':'工作目录')+'"><small id="projectCount"></small></div>'+
+ '<div id="projectList">正在读取本机项目…</div><div class="projectHint">'+icon('info')+'<span id="createHint"></span></div></div><div id="agSetup" hidden></div></div>',
  btn('clearPin','清除选择')+btn('close','取消','outline')+btn('setPin','确定','primary'),'pin');
  $('#pinValue').oninput=()=>{const q=$('#pinValue').value.trim().toLowerCase();selection=options.find(x=>x.id===q)||null;drawOptions()};
  $('#projectFilter').onchange=()=>{selection=null;drawOptions()};
  $('#otherIds').onchange=()=>{selection=null;updateProjects();drawOptions()};
  $('#projectSearch').oninput=drawProjectList;
- showPicker(!!projects[i]);
+ showPicker(!!projects[i]&&!pins[i]);
  post('projects',{seat:i,ticket});post('sessions',{seat:i,ticket});if(i)post('bridge');
 }
 function acceptPin(clear){
- if(!clear&&choosingProject()){useProject();return}
+ if(!clear&&choosingProject()){commitProject();return}
  const v=clear?'':selection?.id||$('#pinValue').value.trim().toLowerCase();
  if(!clear&&!v){say('请选择一条会话');return}
  if(v&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)){say('请点击一条会话，或粘贴完整 UUID');return}
@@ -183,7 +250,7 @@ function pairSummary(ids,labels,o,r,targets){
 function pinJob(){
  if(job.demo)return '';
  return (job.groupName?'<div class="groupTitle">'+icon('link')+esc(job.groupName)+'</div>':'')+
- '<div class="jobpins">'+[0,1].map(i=>btn('copyId','<b>'+names[i]+'</b> '+esc(job.captions?.[i]||byRoute[job.routes[i]]||'接入中')+' · '+(job.pins[i]?esc(shortId(job.pins[i]))+' '+icon('copy'):'等待绑定'),'tiny','data-i="'+i+'" '+(job.pins[i]?'title="'+esc(job.pins[i])+'，点击复制"':'disabled'))).join('')+(job.pins.every(Boolean)&&job.status!=='running'?btn('reuse','沿用会话','tiny accent')+btn('saveTaskPair','保存为组合','tiny accent'):'')+'</div>'+
+ '<div class="jobpins">'+[0,1].map(i=>btn('copyId','<b>'+names[i]+'</b> '+esc(job.captions?.[i]||byRoute[job.routes[i]]||'接入中')+' · '+(job.pins[i]?esc(shortId(job.pins[i]))+' '+icon('copy'):'等待绑定'),'tiny','data-i="'+i+'" '+(job.pins[i]?'title="'+esc(job.pins[i])+'，点击复制"':'disabled'))).join('')+(job.pins[0]&&!liveJob(job)&&!viewer?btn('openCodex','打开 Codex 原会话','tiny accent'):'')+(job.pins.every(Boolean)&&!liveJob(job)?btn('reuse','沿用会话','tiny accent')+btn('saveTaskPair','保存为组合','tiny accent'):'')+'</div>'+
  '<div class="requested">'+names.map((n,i)=>'<span title="'+esc(job.captions?.[i])+'">'+n+' · '+esc(labelModel(i,job.options))+'</span>').join('')+'</div>';
 }
 function savePair(fromTask){

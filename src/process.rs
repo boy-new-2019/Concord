@@ -5,13 +5,10 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{Read, Write},
-    os::windows::process::CommandExt,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -121,6 +118,74 @@ pub struct Output {
 pub fn stopped(stop: Option<&AtomicBool>) -> bool {
     stop.is_some_and(|x| x.load(Ordering::Acquire))
 }
+// A CLI helper may outlive the process and keep a copy of its pipe open.
+// Read only the available bytes, and make a last pass *after* try_wait.
+// Each stream has exactly one reader. No descendant EOF is required.
+fn drain(pipe: &mut (impl Read + AsRawHandle), bytes: &mut Vec<u8>) -> std::io::Result<bool> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED},
+        System::Pipes::PeekNamedPipe,
+    };
+    let mut available = 0;
+    if unsafe {
+        PeekNamedPipe(
+            pipe.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            &mut available,
+            null_mut(),
+        )
+    } == 0
+    {
+        let e = std::io::Error::last_os_error();
+        if matches!(
+            e.raw_os_error().map(|n| n as u32),
+            Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA)
+        ) {
+            return Ok(false);
+        }
+        return Err(e);
+    }
+    if available == 0 {
+        return Ok(false);
+    }
+    let start = bytes.len();
+    bytes.resize(start + available as usize, 0);
+    pipe.read_exact(&mut bytes[start..])?;
+    Ok(true)
+}
+#[cfg(test)]
+#[test]
+fn output_does_not_wait_for_inherited_pipe_handles() {
+    use std::{os::windows::io::FromRawHandle, ptr::null_mut};
+    use windows_sys::Win32::System::Pipes::CreatePipe;
+    let (mut r, mut w) = (null_mut(), null_mut());
+    let (mut input, mut output) = unsafe {
+        assert_ne!(CreatePipe(&mut r, &mut w, std::ptr::null(), 0), 0);
+        (fs::File::from_raw_handle(r), fs::File::from_raw_handle(w))
+    };
+    let inherited = output.try_clone().unwrap();
+    let mut bytes = vec![];
+    assert!(!drain(&mut input, &mut bytes).unwrap());
+    let payload = "并行测试 · final\n".as_bytes();
+    output.write_all(&payload[..2]).unwrap();
+    assert!(drain(&mut input, &mut bytes).unwrap());
+    output.write_all(&payload[2..]).unwrap();
+    drop(output);
+    assert!(drain(&mut input, &mut bytes).unwrap());
+    assert_eq!(decode(&bytes), "并行测试 · final");
+    assert!(!drain(&mut input, &mut bytes).unwrap());
+    drop(inherited);
+    assert!(!drain(&mut input, &mut bytes).unwrap());
+}
+fn decode(b: &[u8]) -> String {
+    String::from_utf8_lossy(b)
+        .trim()
+        .trim_start_matches('\u{feff}')
+        .to_owned()
+}
 pub fn run(
     exe: &Path,
     args: &[&str],
@@ -136,27 +201,9 @@ pub fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let (tx, rx) = mpsc::channel();
-    for (i, mut pipe) in [
-        Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>,
-        Box::new(child.stderr.take().unwrap()),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let tx = tx.clone();
-        thread::spawn(move || {
-            let mut b = vec![];
-            let r = pipe.read_to_end(&mut b).map(|_| {
-                String::from_utf8_lossy(&b)
-                    .trim()
-                    .trim_start_matches('\u{feff}')
-                    .to_owned()
-            });
-            let _ = tx.send((i, r));
-        });
-    }
-    drop(tx);
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
     let mut stdin = child.stdin.take().unwrap();
     let body = input.as_bytes().to_vec();
     thread::spawn(move || {
@@ -164,7 +211,20 @@ pub fn run(
     });
     let t = Instant::now();
     let code = loop {
-        if let Some(s) = child.try_wait()? {
+        let status = child.try_wait()?;
+        let activity =
+            drain(&mut stdout, &mut out).and_then(|a| drain(&mut stderr, &mut err).map(|b| a || b));
+        let activity = match activity {
+            Ok(read) => read,
+            Err(e) => {
+                if status.is_none() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                return Err(e).context("读取命令输出失败");
+            }
+        };
+        if let Some(s) = status {
             break s.code().unwrap_or(-1);
         }
         if stopped(stop) || t.elapsed() >= Duration::from_secs(seconds.into()) {
@@ -176,16 +236,12 @@ pub fn run(
             let _ = child.wait();
             bail!("已中断或等待响应超时，请检查连接")
         }
-        thread::sleep(Duration::from_millis(100))
+        if !activity {
+            thread::sleep(Duration::from_millis(45))
+        }
     };
-    let mut buffers = [String::new(), String::new()];
-    for _ in 0..2 {
-        let (n, r) = rx
-            .recv_timeout(Duration::from_secs(12))
-            .context("命令输出管道未关闭")?;
-        buffers[n] = r?
-    }
-    let [out, err] = buffers;
+    let out = decode(&out);
+    let err = decode(&err);
     Ok(Output { code, out, err })
 }
 pub fn probe(o: &Options, i: usize) -> Value {
@@ -290,6 +346,10 @@ pub fn call(j: &Job, i: usize, body: &str, stop: &AtomicBool) -> Result<(String,
         fresh || crate::catalog::exists(id, i, "cli"),
         "指定会话已不可用，未发送"
     );
+    if crate::projects::desktop(j, i) {
+        ensure!(i == 0 && !fresh, "桌面会话未完成绑定，未改用 CLI 新建");
+        crate::projects::verify_codex(j.projects[i].as_ref().unwrap(), id)?;
+    }
     let dir = j.seat(i)?.join("work");
     fs::create_dir_all(&dir)?;
     let filename = format!("final-{}.txt", uid());

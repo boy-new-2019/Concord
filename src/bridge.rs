@@ -222,9 +222,9 @@ fn dispatch(req: &str) -> Result<()> {
 pub fn listen() -> Result<()> {
     let name = wide(&pipe_name()?);
     let acl = wide(&format!("D:P(A;;GA;;;{})", sid()?));
-    loop {
+    let instance = |first: bool| -> Result<File> {
         let mut sd = null_mut();
-        let mut f = unsafe {
+        unsafe {
             ensure!(
                 ConvertStringSecurityDescriptorToSecurityDescriptorW(
                     acl.as_ptr(),
@@ -241,9 +241,14 @@ pub fn listen() -> Result<()> {
             };
             let p = CreateNamedPipeW(
                 name.as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_ACCESS_DUPLEX
+                    | if first {
+                        FILE_FLAG_FIRST_PIPE_INSTANCE
+                    } else {
+                        0
+                    },
                 PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
+                PIPE_UNLIMITED_INSTANCES,
                 4096,
                 4096,
                 0,
@@ -251,25 +256,33 @@ pub fn listen() -> Result<()> {
             );
             LocalFree(sd);
             ensure!(p != INVALID_HANDLE_VALUE, "桌面组件已启动或管道不可用");
-            let f = File::from_raw_handle(p);
-            if ConnectNamedPipe(p, null_mut()) == 0 && GetLastError() != ERROR_PIPE_CONNECTED {
-                continue;
-            }
-            f
+            Ok(File::from_raw_handle(p))
+        }
+    };
+    let mut listener = instance(true)?;
+    loop {
+        let connected = unsafe {
+            ConnectNamedPipe(listener.as_raw_handle(), null_mut()) != 0
+                || GetLastError() == ERROR_PIPE_CONNECTED
         };
-        if verify(&f, true).is_err() {
+        // Keep ownership of the pipe name while serving different tasks, and
+        // let health checks complete even during a slow send-message call.
+        let mut f = std::mem::replace(&mut listener, instance(false)?);
+        if !connected || verify(&f, true).is_err() {
             continue;
         }
-        if let Ok(line) = line(&mut f, Duration::from_secs(3)) {
-            let result = dispatch(&line).map_or_else(
-                |e| process::short(&e.to_string()).replace(['\r', '\n'], " "),
-                |_| "OK".to_owned(),
-            );
-            if writeln!(f, "{result}").is_ok() {
-                unsafe {
-                    FlushFileBuffers(f.as_raw_handle());
+        thread::spawn(move || {
+            if let Ok(line) = line(&mut f, Duration::from_secs(3)) {
+                let result = dispatch(&line).map_or_else(
+                    |e| process::short(&e.to_string()).replace(['\r', '\n'], " "),
+                    |_| "OK".to_owned(),
+                );
+                if writeln!(f, "{result}").is_ok() {
+                    unsafe {
+                        FlushFileBuffers(f.as_raw_handle());
+                    }
                 }
             }
-        }
+        });
     }
 }

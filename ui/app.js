@@ -22,7 +22,7 @@ copy:'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM4 16q-1 0-1-2V5q0-2 2-2h
 save:'M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3',pause:'M8 5v14m8-14v14'};
 const icon=n=>'<i><svg viewBox="0 0 24 24"><path d="'+shape[n]+'"/></svg></i>';
 $$('[data-icon]').forEach(n=>n.outerHTML=icon(n.dataset.icon));
-const names=['Codex','Antigravity'],labels={approved:'双方同意',disputed:'待复核',running:'进行中',paused:'已暂停',failed:'需要处理'};
+const names=['Codex','Antigravity'],labels={approved:'双方同意',disputed:'待复核',running:'进行中',queued:'排队中',paused:'已暂停',failed:'需要处理'};
 const logos=['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 7v10l-9 5-9-5V7Z M8 9l3 3-3 3m5 0h3"/></svg>','<svg viewBox="0 0 26 24"><path d="M2 20C8 18 8 4 13 4s5 14 11 16" fill="none" stroke-width="4" stroke-linecap="round" stroke="url(#ag)"/><defs><linearGradient id="ag" x2="100%"><stop stop-color="#4285f4"/><stop offset=".3" stop-color="#21ac79"/><stop offset=".55" stop-color="#fbbc04"/><stop offset=".85" stop-color="#ec5146"/></linearGradient></defs></svg>'];
 let sequence=0;
 const who=i=>'<div class="who"><span class="logo">'+logos[i].replaceAll('ag)',"ag"+(++sequence)+')').replace('id="ag"','id="ag'+sequence+'"')+'</span>'+names[i]+'</div>';
@@ -34,14 +34,14 @@ const btn=(act,text,cls='',data='')=>'<button class="'+cls+'" data-do="'+act+'" 
 const post=(cmd,obj={})=>window.chrome.webview.postMessage({cmd,...obj});
 const m=$('#modal'),main=$('#main'),brief=$('#brief');
 const viewer=document.body.dataset.mode==='reader';
-let writing=false,rounds=5,files=[],settings={},checks=[],historyList=[],job=null,busy='',tab='',pick=-1,reading=false,starting=false,toastTime,modalType='',miss=0;
+let writing=false,rounds=5,files=[],settings={},checks=[],historyList=[],job=null,tab='',pick=-1,reading=false,starting=false,toastTime,modalType='',miss=0;
 /*SELECTION*/
 /*READER*/
 function say(s){
  const t=$('#toast');(m.open?m:document.body).append(t);t.innerText=s;t.style.display='block';
  clearTimeout(toastTime);toastTime=setTimeout(()=>t.style.display='none',5200);
 }
-function close(){document.body.append($('#toast'));m.close();modalType='';}
+function close(){stopScan();document.body.append($('#toast'));m.close();modalType='';}
 m.addEventListener('cancel',e=>{e.preventDefault();close()});
 function modal(title,html,buttons='',type=''){
  if(m.open)close();modalType=type;
@@ -54,9 +54,39 @@ function health(){
  $('#health').innerHTML='<span class="dot '+(!checks.length?'loading':!ok?'amber':d?'':'green')+'"></span>'+(!checks.length?'检测连接中':!ok?'检查连接':d?'含桌面会话':'两端已登录');
  if(modalType==='settings')checks.forEach((x,i)=>{let el=$('#check'+i);if(el)el.innerText=x.text+(x.version?' · '+x.version:'')});
 }
+const liveJob=x=>x.status==='running'||x.status==='queued';
+const progressById=new Map();
+function recordProgress(x){
+ const step=x.steps.find(s=>!s.answer[x.editor]||(!solo(s)&&!s.answer[1-x.editor]));
+ if(x.status==='running'&&step)progressById.set(x.id,step.label);
+ else progressById.delete(x.id);
+ const item=historyList.find(item=>item.id===x.id);
+ if(item){item.status=x.status;item.pins=x.pins;item.updated=x.updated}
+}
 function drawHistory(){
- $('#history').innerHTML=historyList.map(x=>btn('show',icon(x.writing?'pen':'chat')+'<span>'+esc(x.title)+'</span><div>'+(x.demo?'演示':x.writing?'写作':'研讨')+' · '+labels[x.status]+' · '+esc(x.updated.slice(5,16))+'</div>','hist '+(job?.id===x.id?'active':''),'data-id="'+esc(x.id)+'" title="'+esc(x.title)+'"')).join('')||'<div class="empty">'+icon('history')+'暂无任务记录<br>开始后将在这里自动保存</div>';
+ const running=historyList.filter(x=>x.status==='running'),waiting=historyList.filter(x=>x.status==='queued');
+ const others=historyList.filter(x=>!liveJob(x));
+ const row=x=>{
+  const active=job?.id===x.id,live=liveJob(x),stamp=esc(x.updated.slice(5,16));
+  const status=labels[x.status]||'未知状态';
+  const line=(x.demo?'演示':x.writing?'写作':'研讨')+' · '+status+' · '+stamp;
+  const detail=live?'<small>'+esc(x.status==='queued'?'等待共用会话':progressById.get(x.id)||'准备中')+'</small>':'';
+  return btn('show',icon(x.writing?'pen':'chat')+'<span>'+esc(x.title)+'</span><div>'+line+'</div>'+detail,
+   'hist '+(active?'active ':'')+(live?x.status:''),'data-id="'+esc(x.id)+'" title="'+esc(x.title)+'"');
+ };
+ const live=running.length+waiting.length;
+ $('#historyHeading').textContent=live?'任务':'任务记录';
+ $('#history').innerHTML=(live?'<div class="taskCounts"><b>运行中 '+running.length+'</b>'+(waiting.length?'<b>排队 '+waiting.length+'</b>':'')+'</div>':'')+
+  running.map(row).join('')+waiting.map(row).join('')+(live&&others.length?'<div class="pastHeading">历史记录</div>':'')+
+  others.map(row).join('')||'<div class="empty">'+icon('history')+'暂无任务记录<br>开始后将在这里自动保存</div>';
  if(miss)$('#history').innerHTML+='<small>'+miss+' 条记录读取失败</small>';
+}
+function hasSharedSession(bound,except=''){
+ return names.filter((_,i)=>bound[i]&&historyList.some(x=>x.id!==except&&liveJob(x)&&x.pins?.[i]===bound[i]));
+}
+function overlapNote(shared){
+ if(shared.length)return '<div class="notes queueNote">'+shared.join(' 和 ')+' 会话已有任务。确认后进入队列，前一任务完成后自动开始，会沿用该会话中的上下文。若需并行，请改选独立会话。</div>';
+ return historyList.some(liveJob)?'<div class="notes">本任务可以与其他任务同时运行。两端分别使用各自的账号额度。</div>':'';
 }
 function update(){
  drawPins();
@@ -66,7 +96,7 @@ function update(){
  $('#lead').textContent=writing?'主编':'汇总方';$('#rounds').textContent=rounds;
  $('[data-do="minus"]').disabled=rounds<=1;$('[data-do="plus"]').disabled=rounds>=10;
  $('#calls').innerHTML='预计 '+(4*rounds+5)+' 次答复，最多 '+(4*rounds+8)+' 次';
- $('#start').innerHTML=(busy?'查看运行任务':writing?'开始写作':'开始研讨')+icon('arrow');
+ $('#start').innerHTML=(writing?'开始写作':'开始研讨')+icon('arrow');
  $('#start').disabled=reading||starting;
  $('#timeline').innerHTML=(writing?[['独立成稿','各自撰写一份完整初稿'],['自评与互审','逐项评审两份稿件'],['整稿修订','结合两稿和双方意见改写'],['合稿与终审','主编润色，双方核对同一版']]:[['独立分析','两方同时提出自己的判断'],['交叉质询','检查彼此的论据与分歧'],['回应与修正','根据双方意见完善各自结论'],['汇总与表决','双方独立确认同一份结论']]).map(([a,b],i)=>'<div class="phase"><span class="num">'+(i+1)+'</span><div><b>'+a+(i===1?'<span class="badge">第 2–3 步 × '+rounds+'</span>':'')+'</b><small>'+b+'</small></div></div>').join('');
  $('#files').innerHTML=files.map((x,i)=>'<div class="file">'+btn('preview',esc(x.name),'tiny','data-i="'+i+'" title="预览提取的文本"')+btn('remove',icon('close'),'tiny','data-i="'+i+'" title="移除"')+'</div>').join('');
@@ -84,7 +114,7 @@ function prefs(){
  for(let i=0;i<2;i++){const sel=$('#mode'+i);sel.value=desk(i)?'desktop':'auto';sel.onchange=()=>{$('#auto'+i).hidden=sel.value==='desktop';$('#desk'+i).hidden=sel.value==='auto';$('#desk'+i).nextElementSibling.hidden=sel.value==='desktop'};sel.onchange()}health();
 }
 function guide(){
- modal('使用指南','<h3>1　选择连接</h3><p>自动调用使用本机 Codex 和 Antigravity CLI 的登录与额度。点击任一端的会话栏，选择「已有会话」或「在项目中新建」。选好项目后点击「使用新会话」，确认下发首条任务时才会创建。Codex 使用选定的根目录，Antigravity CLI 使用项目 ID。可分别设置两端，也可留空自动新建。后续轮次沿用首轮会话。选择两端并分别设置模型和推理强度后，点「保存组合」。以后在首页直接选组合即可。临时调整不会覆盖组合。Antigravity 桌面 ID 需在 Automations 启用合议组件，CLI ID 可直接恢复。请避免同时在同一会话手动发言。想沿用桌面所选模型，可在连接设置中选择桌面会话，按任务页提示接入。</p><h3>2　添加任务与材料</h3><p>支持 TXT、MD、DOCX、PDF、TeX、Bib、CSV 和 JSON。点击附件名可预览提取的文本。请自行核对表格、公式、引用和扫描页，图片不会发送。只添加有权与双方共享的资料。</p><h3>3　设定轮次</h3><p>首轮之前双方独立作答。每轮先各自评审，再各自修订。最后由指定一方合并，双方审同一份文本。若有保留，多进行一次修改与复核。仍有分歧时，结果显示“待复核”。两端同意不代表事实已经查证。</p><h3>4　暂停与交付</h3><p>暂停会等当前步骤结束。中断会停止本机命令或等待，无法撤回已经发送的消息。选择记录后可以继续，已保存答复会复用。最终可导出 Markdown、基础 Word 和纯文本。</p><h3>5　阅读与对照</h3><p>拖动两篇答复之间的竖条来分配宽度，拖最右侧的竖条调整整个阅读区。双击可分别恢复平分和铺满。任务记录栏也能拖动，左上角按钮可以收起它。</p><p>点「目录」跳转到标题，点每栏右上角的展开图标单独阅读。点「专注阅读」可以隐藏其他信息，按 Esc 逐层返回。「原文」显示 Markdown 源码。复制答复保留原文，点击正文链接会复制网址。</p><h3>存储与隐私</h3><p>任务和提取的材料以明文保存在应用目录下的“任务记录”。两端产品可能各自保存会话。离线演示使用固定样例，不会把输入发送给模型。</p>',btn('close','知道了','primary'));
+ modal('使用指南','<h3>多任务</h3><p>任务运行时仍可点「新建任务」。不同会话可并行，同一端共用会话时按提交顺序排队。点击左侧任务单独查看、暂停或中断。若前一项未正常结束，依赖它的任务会停下，等待确认。关闭窗口前请留意全部运行任务，排队项会保留为已暂停。</p><h3>1　选择连接</h3><p>使用本机 Codex、Antigravity 的登录与额度。点击任一端的会话栏，选择「已有会话」或「在项目中新建」。选好项目后默认使用桌面新会话。Codex 在确认开始后自动创建，Antigravity 需要先在所选桌面项目发送一次开场白，再回到合议核对并绑定。请等任务结束后再在原会话发言。切换到「CLI 新会话」可全自动创建，但桌面端可能不显示。两端可分别选择。未选项目时，按连接设置使用 CLI 或手动接入。后续轮次沿用首轮会话。选择两端并分别设置模型和推理强度后，点「保存组合」。以后在首页直接选组合即可。临时调整不会覆盖组合。Antigravity 桌面 ID 需在 Automations 启用合议组件，CLI ID 可直接恢复。请避免同时在同一会话手动发言。想沿用桌面所选模型，可在连接设置中选择桌面会话，按任务页提示接入。</p><h3>2　添加任务与材料</h3><p>支持 TXT、MD、DOCX、PDF、TeX、Bib、CSV 和 JSON。点击附件名可预览提取的文本。请自行核对表格、公式、引用和扫描页，图片不会发送。只添加有权与双方共享的资料。</p><h3>3　设定轮次</h3><p>首轮之前双方独立作答。每轮先各自评审，再各自修订。最后由指定一方合并，双方审同一份文本。若有保留，多进行一次修改与复核。仍有分歧时，结果显示“待复核”。两端同意不代表事实已经查证。</p><h3>4　暂停与交付</h3><p>暂停会等当前步骤结束。中断会停止本机命令或等待，无法撤回已经发送的消息。选择记录后可以继续，已保存答复会复用。最终可导出 Markdown、基础 Word 和纯文本。</p><h3>5　阅读与对照</h3><p>拖动两篇答复之间的竖条来分配宽度，拖最右侧的竖条调整整个阅读区。双击可分别恢复平分和铺满。任务记录栏也能拖动，左上角按钮可以收起它。</p><p>点「目录」跳转到标题，点每栏右上角的展开图标单独阅读。点「专注阅读」可以隐藏其他信息，按 Esc 逐层返回。「原文」显示 Markdown 源码。复制答复保留原文，点击正文链接会复制网址。</p><h3>存储与隐私</h3><p>任务和提取的材料以明文保存在应用目录下的“任务记录”。两端产品可能各自保存会话。离线演示使用固定样例，不会把输入发送给模型。</p>',btn('close','知道了','primary'));
 }
 function solo(s){return ['merge','fix'].includes(s.kind)}
 function actors(s){return solo(s)?[job.editor]:[0,1]}
@@ -102,20 +132,21 @@ function taskBody(s,i){
  (text?'<details class="details"><summary>'+esc(s.dates[i])+' · '+text.length+' 字符'+(!i&&s.queueTurn?' · 原会话队列':'')+'</summary><div>'+esc(s.session[i]||'本地记录')+'</div></details>':'')+'</div>';
 }
 function render(){
- let j=job,finished=['approved','disputed'].includes(j.status),running=j.status==='running',at=j.steps.findIndex(s=>!done(s));
+ let j=job,finished=['approved','disputed'].includes(j.status),running=j.status==='running',queued=j.status==='queued',at=j.steps.findIndex(s=>!done(s));
  let ans=j.steps.reduce((n,s)=>n+s.answer.filter(Boolean).length,0),total=j.steps.reduce((n,s)=>n+actors(s).length,0);
  let pos=at<0?j.steps.length-1:at,fin=j.steps.findLast(s=>solo(s)&&done(s));
- let head='<h1 class="tasktitle">'+esc(j.title)+'</h1><div class="taskhead"><span class="badge '+(['failed','disputed'].includes(j.status)?'warn':'')+'">'+labels[j.status]+'</span><small>'+j.rounds+' 轮 · '+names[j.editor]+(j.writing?' 主编':' 汇总')+' · '+esc(j.created.slice(5,16))+'</small><div class="actions">'+btn('folder',icon('folder')+'文件夹')+btn('exportAll','导出全过程','outline')+(running?btn('stop','中断','outline')+btn('pause',icon('pause')+'暂停','primary'):finished?btn('export',icon('save')+(j.status==='disputed'?'导出待复核版':'导出结果'),'primary'):btn('resume','从断点继续','primary'))+'</div></div>';
+ let head='<h1 class="tasktitle">'+esc(j.title)+'</h1><div class="taskhead"><span class="badge '+(['failed','disputed'].includes(j.status)?'warn':'')+'">'+labels[j.status]+'</span><small>'+j.rounds+' 轮 · '+names[j.editor]+(j.writing?' 主编':' 汇总')+' · '+esc(j.created.slice(5,16))+'</small><div class="actions">'+btn('folder',icon('folder')+'文件夹')+btn('exportAll','导出全过程','outline')+(running?btn('stop','中断','outline')+btn('pause',icon('pause')+'暂停','primary'):queued?btn('cancelQueue','取消排队','outline'):finished?btn('export',icon('save')+(j.status==='disputed'?'导出待复核版':'导出结果'),'primary'):btn('resume','从断点继续','primary'))+'</div></div>';
  head='<div class="taskMeta">'+head;
  if(!j.demo&&!viewer)head+='<details id="sessionMore" '+(openDetails?'open':'')+'><summary>会话与模型'+(j.groupName?' · '+esc(j.groupName):'')+'</summary>'+pinJob()+'</details>';
- if(j.demo)head+='<div class="notes">离线演示 · 内容为预设示例，未调用任何模型。</div>';
+ if(queued)head+='<div class="notes queueNote">共用会话正在执行其他任务。前一任务完成后会自动开始，取消排队会保留本次内容。退出合议时，排队的任务会暂停。</div>';
+ else if(j.demo)head+='<div class="notes">离线演示 · 内容为预设示例，未调用任何模型。</div>';
  else if(running&&!viewer){
   const seats=[0,1].filter(i=>j.routes[i]==='manual');
   if(j.codexOnly)head+='<div class="notes">正在单独补取 Codex 的本步答复，未启动 Antigravity。收到后会暂停。</div>';
   else if(j.routes[1]==='app')head=head.replace('</details>','<div class="notes">请保持 Antigravity 运行，出现文件访问请求时核对本任务目录。'+btn('box','打开专属文件夹','tiny accent','data-i="1"')+'</div></details>');
   if(!j.codexOnly&&seats.length)head+='<div class="notes">请在对应的桌面应用里打开专属文件夹，新建对话并发送接入指令。后续将自动等待回复。如会话提前结束，可再次发送指令。'+seats.map(i=>'<div class="line">'+who(i)+btn('box','专属文件夹','outline tiny','data-i="'+i+'"')+btn('invite','复制接入指令','outline tiny','data-i="'+i+'"')+'</div>').join('')+'</div>';
  }
- if(!viewer&&!j.demo&&!running&&!finished&&at>=0&&j.pins[0]&&j.routes[0]==='cli'&&actors(j.steps[at]).includes(0)&&!j.steps[at].answer[0])
+ if(!viewer&&!j.demo&&!running&&!queued&&!finished&&at>=0&&j.pins[0]&&j.routes[0]==='cli'&&actors(j.steps[at]).includes(0)&&!j.steps[at].answer[0])
   head+='<div class="notes line"><span>只补当前步骤，完成后暂停。双端继续请选「从断点继续」。</span>'+btn('oneCodex','仅重试 Codex','outline')+'</div>';
  else if(!viewer&&!running&&!finished&&j.codexOnly&&j.status==='paused')head+='<div class="notes">单端操作已结束。点击「从断点继续」将按原任务恢复双端协作。</div>';
  if(!finished)head+='<div class="progress box"><div class="line"><b>'+esc(j.steps[pos].label)+'</b><small>已收 '+ans+' / '+total+' 份答复</small></div><div class="track"><div style="width:'+100*ans/total+'%"></div></div></div>';
@@ -138,20 +169,22 @@ function render(){
  if($('#stage'))$('#stage').onchange=e=>{pick=+e.target.value;render()};
 }
 function run(demo){
+ if(starting)return;
  starting=true;update();post('start',{job:{brief:demo?'示例':brief.value.trim(),sources:demo?[]:files,rounds,writing,editor:+$('#editor').value,demo,pins,routes,captions,projects,options:tune,groupName:currentPair()?(currentPair().name+(groupChanged()?'（本次调整）':'')):''}});
 }
 function example(){
  brief.value=writing?'为研究组撰写一篇 800 字左右的中文短文，讨论如何设计可复现的消融实验。用一个明确标注为假设的例子说明对照组、变量和评价指标。不要虚构实验结果与引用。':'研究组每周有一次 60 分钟例会。怎样把会议缩短到 30 分钟，同时保留充分的技术讨论？请比较不同安排，给出可试行两周的具体方案和评价标准。';update();brief.focus();
 }
 function begin(resume=false){
- if(busy){post('show',{id:busy});return}
+ if(starting)return;
  if(!resume&&!brief.value.trim()){say('请先填写任务要求');brief.focus();return}
  if(resume&&job.demo){post('resume',{id:job.id});return}
  if(!checks.length||!modelsLoaded&&((resume?job.options:tune).modelA)){say('正在检测连接和模型，请稍候');return}
  const bound=resume?job.pins:pins;
  if(checks.some((x,i)=>!x.ok&&!bound[i])){prefs();say('请先检查未就绪的一端，或选用桌面会话。');return}
  let n=resume?job.rounds:rounds;
- modal(resume?'继续此任务':'确认下发任务','<p>将把任务、附件提取文本与后续答复交给两端处理。请确认材料可以共享。'+(resume?'本次保留原会话、模型和强度，使用最新路径与超时。已有答复不会重复生成。':'本次 '+n+' 轮，预计 '+(4*n+5)+' 次答复，最多 '+(4*n+8)+' 次，使用双方账号额度。')+'</p>'+(resume?(job.groupName?'<p>组合 '+esc(job.groupName)+'</p>':''):(currentPair()?'<p>组合 '+esc(currentPair().name)+(groupChanged()?'（本次调整）':'')+'</p>':''))+pairSummary(bound,resume?job.captions:captions,resume?job.options:tune,resume?job.routes:routes,resume?job.projects:projects)+'<p>材料共 '+(resume?job.sources:files).length+' 份。'+(bound.some(Boolean)?'指定的原会话会继续保留上下文。请核对 ID，并确保没有其他任务同时占用这些会话。':(resume?job.routes.includes('manual'):[0,1].some(manualSeat))?'请在开始后复制桌面接入指令。':'可以在任务页随时暂停。')+'</p>',btn('close','取消')+btn(resume?'continue':'confirm','确认开始','primary'));
+ const shared=hasSharedSession(bound,resume?job.id:''),schedule=overlapNote(shared);
+ modal(resume?'继续此任务':'确认下发任务',schedule+'<p>将把任务、附件提取文本与后续答复交给两端处理。请确认材料可以共享。'+(resume?'本次保留原会话、模型和强度，使用最新路径与超时。已有答复不会重复生成。':'本次 '+n+' 轮，预计 '+(4*n+5)+' 次答复，最多 '+(4*n+8)+' 次，使用双方账号额度。')+'</p>'+(resume?(job.groupName?'<p>组合 '+esc(job.groupName)+'</p>':''):(currentPair()?'<p>组合 '+esc(currentPair().name)+(groupChanged()?'（本次调整）':'')+'</p>':''))+pairSummary(bound,resume?job.captions:captions,resume?job.options:tune,resume?job.routes:routes,resume?job.projects:projects)+'<p>材料共 '+(resume?job.sources:files).length+' 份。'+(bound.some(Boolean)?'指定的原会话会继续保留上下文。请核对 ID，并确保没有其他任务同时占用这些会话。':(resume?job.routes.includes('manual'):[0,1].some(manualSeat))?'请在开始后复制桌面接入指令。':'可以在任务页随时暂停。')+'</p>',btn('close','取消')+btn(resume?'continue':'confirm',shared.length?'确认排队':'确认开始','primary'));
 }
 brief.addEventListener('input',update);
 document.addEventListener('click',e=>{
@@ -180,8 +213,14 @@ document.addEventListener('click',e=>{
    const selected=+row.dataset.i===i;
    row.setAttribute('aria-pressed',String(selected));
   }
-  $('[data-do=setPin]').disabled=!projectPick;break;
+  drawNewMode();break;
  }
+ case 'modeProject':nativeProject=target==='desktop';drawNewMode();break;
+ case 'backProjects':stopScan();drawNewMode();break;
+ case 'copyStarter':if(scan?.previous)post('copy',{text:scan.starter});break;
+ case 'scanNow':requestScan();post('bridge');break;
+ case 'pickDesktop':scan.selected=scan.items[i].id;drawCandidates();drawNewMode();break;
+ case 'openCodex':post('openCodex',{id:jid});break;
  case 'clearPin':acceptPin(true);break;
  case 'usePin':selection=options.find(x=>x.id===id&&x.route===target);drawOptions();break;
  case 'setPin':acceptPin(false);break;
@@ -216,7 +255,7 @@ document.addEventListener('click',e=>{
  }
  case 'start':begin();break;
  case 'confirm':close();run(false);break;
- case 'demo':if(busy){say('请先暂停正在运行的任务');return}modal('离线演示','<p>用预设的组会案例演示一轮协作，不使用当前材料，不调用任何模型。可在新建页切换研讨或写作模式。</p>',btn('close','取消')+btn('try','演示'+(writing?'协同写作':'双向研讨'),'primary'));break;
+ case 'demo':modal('离线演示','<p>用预设的组会案例演示一轮协作，不使用当前材料，不调用任何模型。可在新建页切换研讨或写作模式。</p>',btn('close','取消')+btn('try','演示'+(writing?'协同写作':'双向研讨'),'primary'));break;
  case 'try':close();run(true);break;
  case 'show':post('show',{id});break;
  case 'folder':case 'root':case 'box':post('folder',{id:cmd==='root'?'':jid,target:cmd,seat:i});break;
@@ -238,6 +277,7 @@ document.addEventListener('click',e=>{
   break}
  case 'doCodex':close();post('retryCodex',{id:jid});break;
  case 'continue':close();post('resume',{id:jid});break;
+ case 'cancelQueue':post('cancelQueue',{id:jid});break;
  case 'pause':case 'stop':case 'invite':post(cmd,{id:jid,seat:i});break;
  case 'tab':tab=target;render();break;
  case 'prev':case 'next':pick=+$('#stage').value+(cmd==='next'?1:-1);render();break;
@@ -254,6 +294,7 @@ window.chrome.webview.addEventListener('message',({data:{kind,data:x}})=>{
  case 'groups':groups=x;drawGroups();break;
  case 'groupChanged':onGroups(x);break;
  case 'projects':receiveProjects(x);break;
+ case 'desktopScan':receiveScan(x);break;
  case 'sessions':if(modalType==='pin'&&x.seat===pinSeat&&x.ticket===pickerTicket){
   options=x.listing;loaded=true;
   const typed=$('#pinValue').value.trim().toLowerCase();
@@ -266,17 +307,18 @@ window.chrome.webview.addEventListener('message',({data:{kind,data:x}})=>{
  case 'path':if(m.open&&$('#path'+x.seat))$('#path'+x.seat).value=x.path;break;
  case 'reading':reading=x;update();break;
  case 'source':if(files.reduce((a,f)=>a+f.content.length,0)+x.content.length>160000)say('附件合计最多 16 万字符，未添加 '+x.name);else if(!files.some(v=>v.name===x.name&&v.content===x.content))files.push(x);update();break;
+ case 'submitted':
  case 'show':
-  if(starting&&!x.demo){brief.value='';files=[];setPair(null)}
+  if(kind==='submitted'&&!x.demo){brief.value='';files=[];setPair(null)}
   starting=false;job=x;tab='';pick=-1;
   if(x.status==='running'){
-   busy=x.id;
+   recordProgress(x);
    const at=x.steps.findIndex(s=>!done(s));
    if(viewer&&at>0&&!x.steps[at].answer.some(Boolean))pick=at-1;
   }
   page();break;
- case 'update':if(job?.id===x.id){job=x;render()}break;
- case 'idle':if(busy===x)busy='';update();break;
+ case 'update':recordProgress(x);drawHistory();if(job?.id===x.id){job=x;render()}break;
+ case 'workerError':say(x);break;
  case 'error':starting=false;if(!viewer)update();say(x);break;
  case 'notice':say(x);break;
  }

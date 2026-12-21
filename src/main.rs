@@ -9,6 +9,7 @@ mod process;
 mod projects;
 mod queue;
 mod runner;
+mod scheduler;
 #[cfg(test)]
 mod tests;
 

@@ -50,6 +50,20 @@ fn manual(j: &Job, i: usize, prompt: &str, ctl: &Control) -> Result<(String, Str
     write(&p.join(format!("in-{key}.md")), prompt)?;
     write(&p.join("inbox.txt"), key)?;
     if j.routes[i] == "app" {
+        if let Some(p) = j.projects[1].as_ref().filter(|p| p.desktop) {
+            // The file may precede the previous desktop turn's idle notification.
+            let since = Instant::now();
+            loop {
+                ensure!(!ctl.stopped(), "已中断");
+                match crate::projects::verify_ag(p, &j.pins[1]) {
+                    Ok(_) => break,
+                    Err(_) if since.elapsed() < Duration::from_secs(15) => {
+                        thread::sleep(Duration::from_millis(450))
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
         bridge::send(j, key)?
     }
     let t = Instant::now();
@@ -245,6 +259,9 @@ pub fn run(
                     boxes.push(j.seat(i)?);
                 }
             }
+        }
+        if !ctl.stopped() && !ctl.paused() {
+            queue::prepare_project(j, &publish)?;
         }
         cycle(j, ctl, &publish)
     })();

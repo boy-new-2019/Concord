@@ -602,6 +602,7 @@ fn project_targets_are_not_session_ids() {
         id: guid(),
         name: "工程".into(),
         root: home().display().to_string(),
+        desktop: false,
     });
     job.pins[0] = guid();
     assert!(job.init().is_err());
@@ -707,4 +708,274 @@ fn project_catalog_and_resume() {
     assert!(catalog::bind(&mut resumed).is_err());
     fs::remove_file(a.join(format!("{agid}.json"))).unwrap();
     assert!(projects::resolve(1, &ag[0]).is_err());
+}
+
+#[test]
+fn desktop_project_selection_and_resume() {
+    use crate::projects;
+    if !isolated_catalog("tests::desktop_project_selection_and_resume") {
+        return;
+    }
+    let p = catalog::profile().join(".gemini/config/projects/ag.json");
+    save(&p, &json!({"id":"ag","name":"同名项目"})).unwrap();
+    let dir = catalog::ag(true);
+    fs::create_dir_all(dir.join("conversations")).unwrap();
+    let db = dir.join("conversation_summaries.db");
+    let id = guid();
+    let old = guid();
+    let moved = guid();
+    let missing = guid();
+    let busy = guid();
+    let child = guid();
+    let stopped = guid();
+    let orphan = guid();
+    let only_cli = guid();
+    fixture_db(&db,&format!("create table conversation_summaries(conversation_id,title,preview,project_id,
+        last_modified_time,nesting_depth,parent_conversation_id,status,not_fully_idle,killed,step_count);
+        insert into conversation_summaries values
+        ('{old}','无文件','','ag',null,0,'','CASCADE_RUN_STATUS_IDLE',0,0,2);"));
+    write(&dir.join(format!("conversations/{orphan}.db")), "").unwrap();
+    let baseline = projects::ag_baseline().unwrap();
+    assert!(baseline.contains(&old) && baseline.contains(&orphan) && !baseline.contains(&id));
+    for (sid, project, depth, status, killed) in [
+        (&id, "ag", 0, 0, 0),
+        (&child, "ag", 1, 0, 0),
+        (&moved, "other", 0, 0, 0),
+        (&busy, "ag", 0, 1, 0),
+        (&stopped, "ag", 0, 0, 1),
+        (&missing, "ag", 0, 0, 0),
+        (&only_cli, "ag", 0, 0, 0),
+    ] {
+        fixture_db(&db,&format!("insert into conversation_summaries values ('{sid}','新会话','标识123abcde1234','{project}',
+            '2026-01-01 02:03:04', {depth},'','CASCADE_RUN_STATUS_IDLE',{status},{killed},2);"));
+        if sid != &missing {
+            write(
+                &catalog::ag(sid != &only_cli).join(format!("conversations/{sid}.db")),
+                "",
+            )
+            .unwrap();
+        }
+    }
+    let mut ag = projects::list(1).unwrap().remove(0);
+    assert!(json!(&ag).get("desktop").is_none());
+    ag.desktop = true;
+    let values = json!(projects::ag_candidates(&ag, "123abcde1234").unwrap());
+    assert_eq!(values.as_array().unwrap().len(), 1);
+    assert_eq!(values[0]["id"], id);
+    assert_eq!(values[0]["matched"], true);
+    assert!(!values.to_string().contains("123abcde1234"));
+    for invalid in [
+        &old, &child, &busy, &stopped, &orphan, &moved, &missing, &only_cli,
+    ] {
+        assert!(projects::verify_ag(&ag, invalid).is_err());
+    }
+    let mut j = test_job(false, 1);
+    j.demo = false;
+    j.projects[1] = Some(ag.clone());
+    j.routes[1] = "app".into();
+    assert!(j.init().is_err());
+    j.pins[1] = id.clone();
+    j.routes[1] = "cli".into();
+    assert!(j.init().is_err());
+    j.routes[1] = "app".into();
+    j.init().unwrap();
+    j.persist().unwrap();
+    let mut resumed = Job::read(&j.id).unwrap();
+    assert_eq!(resumed.pins[1], id);
+    assert!(projects::desktop(&resumed, 1));
+    assert!(runner::accept(&mut resumed, 0, 1, "答复", &moved).is_err());
+    fixture_db(
+        &db,
+        "update conversation_summaries set project_id='different'",
+    );
+    assert!(projects::verify_ag(&ag, &id).is_err());
+}
+
+#[test]
+fn desktop_codex_only_resumes_matching_user_thread() {
+    use crate::projects;
+    if !isolated_catalog("tests::desktop_codex_only_resumes_matching_user_thread") {
+        return;
+    }
+    let root = home();
+    let dir = catalog::codex();
+    fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("state_1.sqlite");
+    let id = guid();
+    let path = root.to_string_lossy().replace('\'', "''");
+    fixture_db(
+        &db,
+        &format!(
+            "create table threads(id,cwd,name,project_id,archived,source,thread_source);
+        insert into threads values ('{id}','{path}','测试标题','p',0,'vscode','user');"
+        ),
+    );
+    let p = projects::Project {
+        id: "p".into(),
+        name: "项目".into(),
+        root: root.display().to_string(),
+        desktop: true,
+    };
+    assert_eq!(projects::verify_codex(&p, &id).unwrap(), "测试标题");
+    let mut j = test_job(false, 1);
+    j.demo = false;
+    j.projects[0] = Some(p.clone());
+    j.init().unwrap();
+    assert_eq!(j.routes[0], "cli");
+    j.pins[0] = id.clone();
+    queue::prepare_project(&mut j, &|_| panic!("duplicate creation")).unwrap();
+    for modification in [
+        "source='exec'",
+        "thread_source='subagent'",
+        "archived=1",
+        "project_id='other'",
+        "cwd='missing'",
+    ] {
+        fixture_db(
+            &db,
+            &format!(
+                "update threads set source='vscode',thread_source='user',archived=0,project_id='p',cwd='{path}';update threads set {modification}"
+            ),
+        );
+        assert!(projects::verify_codex(&p, &id).is_err());
+    }
+}
+
+#[test]
+fn scheduler_reserves_both_seats_and_late_ids() {
+    use crate::scheduler::Scheduler;
+    let mut s = Scheduler::default();
+    let mut a = test_job(false, 1);
+    let mut b = test_job(true, 1);
+    let ctl_a = s.admit(&a).unwrap();
+    assert!(!s.blocked(&b)); // Two fresh pairs share no session yet.
+    assert!(s.admit(&a).is_err());
+    let ctl_b = s.admit(&b).unwrap();
+    a.pins = [guid(), guid()];
+    s.sessions.claim(&a).unwrap();
+    let mut other = test_job(false, 1);
+    for seat in 0..2 {
+        other.pins = [guid(), guid()];
+        other.pins[seat] = a.pins[seat].to_uppercase();
+        assert!(s.blocked(&other));
+        assert!(s.admit(&other).is_err());
+    }
+    b.pins = a.pins.clone();
+    assert!(s.sessions.claim(&b).is_err());
+    b.pins = [guid(), guid()];
+    s.sessions.claim(&b).unwrap();
+    assert!(s.stop(&a.id, true) && ctl_a.paused());
+    assert!(!ctl_b.paused() && !ctl_b.stopped());
+    assert!(s.release(&a.id).is_some());
+    assert!(s.release(&a.id).is_none());
+    assert!(!s.stop(&a.id, false));
+    assert!(s.active(&b.id) && !s.blocked(&other));
+    let ctl_new = s.admit(&other).unwrap();
+    s.stop_all();
+    assert!(ctl_b.stopped() && ctl_new.stopped());
+    assert_eq!(s.counts(), (2, 0)); // still wait for both worker receipts
+}
+
+#[test]
+fn scheduler_fifo_does_not_block_independent_pairs() {
+    let mut s = crate::scheduler::Scheduler::default();
+    let make = |c: &str, a: &str| {
+        let mut j = test_job(false, 1);
+        j.pins = [c.into(), a.into()];
+        j
+    };
+    let a = make("c1", "a1");
+    let b = make("c2", "a2");
+    s.admit(&a).unwrap();
+    s.admit(&b).unwrap();
+    let x = make("c1", "a3");
+    let y = make("c3", "a3");
+    let z = make("c4", "a2");
+    for next in [&x, &y, &z] {
+        assert!(s.blocked(next));
+        s.enqueue(next.clone());
+        assert!(s.check_new(&next.id).is_err());
+    }
+    assert!(s.next().is_none());
+    s.release(&b.id);
+    assert_eq!(s.next().unwrap().id, z.id);
+    assert!(s.next().is_none());
+    s.release(&a.id);
+    assert_eq!(s.next().unwrap().id, x.id);
+    s.admit(&x).unwrap();
+    assert!(s.next().is_none());
+    s.release(&x.id);
+    assert_eq!(s.next().unwrap().id, y.id);
+    assert_eq!(s.counts(), (0, 0));
+}
+
+#[test]
+fn shared_session_waits_restarts_and_cancels_safely() {
+    if !isolated_catalog("tests::shared_session_waits_restarts_and_cancels_safely") {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = crate::app::App::new(0, false, tx).unwrap();
+    let pins = [guid(), guid()];
+    let make = || {
+        // Resume synthetic local demos with fake IDs. No external clients.
+        let mut j = test_job(false, 1);
+        j.pins = pins.clone();
+        j.persist().unwrap();
+        j
+    };
+    let a = make();
+    let b = make();
+    let c = make();
+    for job in [&a, &b, &c] {
+        app.dispatch(json!({"cmd":"resume","id":job.id})).unwrap();
+    }
+    assert_eq!(app.tasks.counts(), (1, 2));
+    assert!(app.dispatch(json!({"cmd":"resume","id":a.id})).is_err());
+    assert!(app.dispatch(json!({"cmd":"resume","id":b.id})).is_err());
+    assert_eq!(Job::read(&b.id).unwrap().status, "paused");
+    assert_eq!(Job::read(&b.id).unwrap().current(), Some(0));
+    app.dispatch(json!({"cmd":"show","id":b.id})).unwrap();
+    let opened: Vec<_> = rx
+        .try_iter()
+        .filter(|(k, _)| *k == "show")
+        .map(|(_, j)| j)
+        .collect();
+    assert_eq!(opened.len(), 4);
+    assert_eq!(opened[3]["id"], b.id);
+    assert_eq!(opened[3]["status"], "queued");
+    app.dispatch(json!({"cmd":"cancelQueue","id":c.id}))
+        .unwrap();
+    assert_eq!(app.tasks.counts(), (1, 1));
+    let mut completed = Vec::new();
+    while app.tasks.counts() != (0, 0) {
+        let (event, data) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            !matches!(event, "show" | "submitted" | "error" | "workerError"),
+            "unexpected {event}"
+        );
+        if event == "idle" {
+            assert_eq!(data["finished"], true);
+            let id = field(&data, "id");
+            completed.push(id.to_owned());
+            app.idle(id, true);
+        }
+    }
+    assert_eq!(completed, [a.id, b.id.clone()]);
+    assert!(Job::read(&b.id).unwrap().finished());
+    assert_eq!(Job::read(&c.id).unwrap().status, "paused");
+    assert_eq!(Job::read(&c.id).unwrap().current(), Some(0));
+    let d = make();
+    app.dispatch(json!({"cmd":"resume","id":c.id})).unwrap();
+    app.dispatch(json!({"cmd":"resume","id":d.id})).unwrap();
+    app.dispatch(json!({"cmd":"stop","id":c.id})).unwrap();
+    while app.tasks.counts() != (0, 0) {
+        let (kind, obj) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        if kind == "idle" {
+            app.idle(field(&obj, "id"), obj["finished"] == true);
+        }
+    }
+    let held = Job::read(&d.id).unwrap();
+    assert_eq!(held.status, "failed");
+    assert!(held.issue.is_some() && held.current() == Some(0));
 }

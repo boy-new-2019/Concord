@@ -21,7 +21,7 @@ try {
     Invoke-CargoChecked test --offline --locked
     Invoke-CargoChecked build --offline --release --locked
     $root = Join-Path $PSScriptRoot 'dist'
-    $out = Join-Path $root 'Concord-v1.1'
+    $out = Join-Path $root 'Concord-v1.2'
     New-Item -ItemType Directory -Path $out -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $target 'release\Concord.exe'),$loaderPath -Destination $out
     Write-Output $out

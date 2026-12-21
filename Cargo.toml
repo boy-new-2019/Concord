@@ -1,6 +1,6 @@
 [package]
 name = "concord-desktop"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 description = "合议 · Concord — Windows 双端研讨与协同写作"
 license-file = "LICENSE"

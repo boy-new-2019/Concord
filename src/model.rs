@@ -290,7 +290,12 @@ impl Job {
                 self.pins[i].is_empty() || valid(&self.pins[i]),
                 "会话 ID 无效"
             );
-            if self.projects[i].is_some() {
+            if i == 1 && crate::projects::desktop(self, i) {
+                ensure!(
+                    !self.demo && valid(&self.pins[i]) && self.routes[i] == "app",
+                    "请先在所选项目绑定新的 Antigravity 桌面会话"
+                );
+            } else if self.projects[i].is_some() {
                 ensure!(
                     self.pins[i].is_empty() && !self.demo,
                     "项目新会话不能同时指定已有会话 ID"

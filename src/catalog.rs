@@ -184,7 +184,7 @@ fn entries(dir: &Path, c: bool, route: &str, items: &mut HashMap<String, Value>,
 fn codex_titles(items: &mut HashMap<String, Value>) {
     if let Ok(p) = db("state") {
         let roots=query(&p,"select r.path,p.name from project_roots r join projects p on r.project_id=p.id order by length(r.path) desc",&[]).unwrap_or_default();
-        let rows=query(&p,"select t.id,p.name,t.cwd,t.name,substr(t.title,1,120),t.thread_source,t.model,t.reasoning_effort,t.updated_at from threads t left join projects p on p.id=t.project_id where t.archived=0",&[])
+        let rows=query(&p,"select t.id,p.name,t.cwd,t.name,substr(t.title,1,120),t.thread_source,t.model,t.reasoning_effort,t.updated_at,t.source from threads t left join projects p on p.id=t.project_id where t.archived=0",&[])
   .or_else(|_|query(&p,"select id,'',cwd,'',substr(title,1,120),'','','',updated_at from threads where archived=0",&[])).unwrap_or_default();
         for r in rows {
             if let Some(x) = items.get_mut(&r[0]) {
@@ -199,6 +199,7 @@ fn codex_titles(items: &mut HashMap<String, Value>) {
                     flat(&r[3], 96)
                 });
                 x["child"] = json!(matches!(r[5].as_str(), "subagent" | "guardian_review"));
+                x["source"] = json!(r.get(9));
                 x["model"] = json!(r[6]);
                 x["effort"] = json!(r[7]);
                 if let Some(t) = r[8]
@@ -605,10 +606,24 @@ pub fn bind(j: &mut Job) -> Result<()> {
     for i in 0..if j.codex_only { 1 } else { 2 } {
         let (mode, m, e) = j.options.settings(i);
         if let Some(selected) = &j.projects[i] {
-            ensure!(j.routes[i] == "cli", "项目新会话只能通过自动调用接入");
+            let ag_desktop = i == 1 && selected.desktop;
+            ensure!(
+                j.routes[i] == if ag_desktop { "app" } else { "cli" },
+                "项目和会话接入方式不符"
+            );
             let p = crate::projects::resolve(i, selected)?;
-            if j.pins[i].is_empty() {
+            if ag_desktop {
+                let item = crate::projects::verify_ag(&p, &j.pins[i])?;
+                let title = if item.title.is_empty() {
+                    "桌面新会话"
+                } else {
+                    &item.title
+                };
+                j.captions[i] = format!("{} / {}", p.name, title);
+            } else if j.pins[i].is_empty() {
                 j.captions[i] = format!("{} / 新会话", p.name);
+            } else if p.desktop {
+                crate::projects::verify_codex(&p, &j.pins[i])?;
             }
             j.projects[i] = Some(p);
         }
