@@ -1,5 +1,5 @@
 let projects=[null,null];
-const manualSeat=i=>!pins[i]&&!projects[i]&&desk(i);
+const manualSeat=i=>baseTask?routes[i]==='manual':!pins[i]&&!projects[i]&&desk(i);
 let pins=['',''],pinSeat=0,options=[],bridge={},selection=null,loaded=false;
 let routes=['',''],captions=['',''],groups=[],groupId='',groupDraft=null,takeGroup=false;
 let catalog={codex:[],agy:[],live:false},modelsLoaded=false,modelsReady=false;
@@ -34,12 +34,14 @@ function drawGroups(){
  $('#groups').title=currentPair()?.name||'选择已保存的会话组合';
 }
 function drawPins(){
+ syncWorkRoot();
  const dirty=groupChanged();$('#dirty').hidden=!dirty;
  $('[data-do=saveGroup]').textContent=groupId?'另存 / 更新':'保存组合';
  $$('.pin').forEach((el,i)=>{
-  const label=projects[i]?captions[i]:pins[i]?(captions[i]||shortId(pins[i])):desk(i)?'手动接入':'选择会话或新建';
-  el.title=projects[i]?label+'\n'+projectInfo(projects[i]):pins[i]?label+'\n'+pins[i]:'选择已有会话，或在已有项目中新建会话';
-  el.innerHTML=who(i)+'<span class="'+(pins[i]||projects[i]?'hasPin':'')+'">'+esc(label)+'</span>'+icon('next');
+  el.disabled=!!baseTask;
+  const label=baseTask?captions[i]:projects[i]?captions[i]:pins[i]?(captions[i]||shortId(pins[i])):desk(i)?'手动接入':'选择会话或新建';
+  el.title=baseTask?label+'\n'+(pins[i]||'在原对话中重新接入'):projects[i]?label+'\n'+projectInfo(projects[i]):pins[i]?label+'\n'+pins[i]:'选择已有会话，或在已有项目中新建会话';
+  el.innerHTML=who(i)+'<span class="'+(pins[i]||projects[i]?'hasPin':'')+'">'+esc(label)+'</span>'+(baseTask?'':icon('next'));
  });
 }
 function drawModels(){
@@ -243,7 +245,7 @@ function acceptPin(clear){
  close();drawModels();
 }
 function pairSummary(ids,labels,o,r,targets){
- return names.map((name,i)=>'<div class="setting pairSummary"><div class="line">'+who(i)+'<small>'+esc(labelModel(i,o))+'</small></div><b>'+esc(labels?.[i]||(ids[i]?'已指定会话':desk(i)?'手动接入':'新建并沿用'))+'</b>'+
+ return names.map((name,i)=>'<div class="setting pairSummary"><div class="line">'+who(i)+'<small>'+esc(labelModel(i,o))+'</small></div><b>'+esc(labels?.[i]||(r?.[i]==='manual'?'手动接入':ids[i]?'已指定会话':desk(i)?'手动接入':'新建并沿用'))+'</b>'+
  (targets?.[i]&&!ids[i]?'<small class="projectSummary">'+esc(projectInfo(targets[i]))+'</small>':'')+
  (ids[i]?'<small>'+esc(byRoute[r?.[i]]||'本机')+' · '+esc(ids[i])+'</small>':'')+'</div>').join('');
 }

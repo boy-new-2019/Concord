@@ -9,6 +9,11 @@
  try{
   if(viewer){
    await ready(()=>job?.demo);
+   if(job.command){
+    ok($('#task').textContent.includes('执行与验收'),'viewer command');
+    const regular=historyList.find(x=>x.demo&&!x.directed&&x.status==='approved');
+    post('show',{id:regular.id});await ready(()=>job?.id===regular.id);
+   }
    ok(getComputedStyle($('.new')).display==='none','viewer');
   }else{
    await ready(()=>modelsLoaded);
@@ -130,6 +135,52 @@
   await size(2110,1020);ok($('#task').clientWidth>innerWidth*.94,'full width');
   await shot('wide');click('focusRead');
   await size(935,667);ok(fit(),'compact reader');
+  ok(!$('[data-do=iterate]'),'no demo or reader follow-up');
+  if(!viewer){
+   const prior={...job,demo:false,groupName:'试行方案',captions:['示例项目 / 会议效率','示例项目 / 方案评审'],pins:['one','two'],routes:['cli','app'],
+    options:{modelC:'alpha',effortC:'high',modelA:'beta',effortA:'medium'},sources:[{name:'例会要求.md',content:'示例材料'}]};
+   const fresh=brief.value;
+   job=prior;page();click('iterate');
+   ok(!job&&baseTask.id===prior.id&&brief.value===''&&files.length===1,'continue prior');
+   ok(tune.modelC==='alpha'&&tune.effortA==='medium'&&rounds===prior.rounds&&+$('#editor').value===prior.editor,'inherit settings');
+   ok($$('.pin').every(p=>p.disabled)&&$('#groups').disabled&&fit(),'lock sessions');
+   click('basePreview');ok(m.textContent.includes(prior.brief)&&$('.previousBody').textContent.includes('终审'),'preview prior');close();
+   click('write');click('plus');
+   brief.value='将上次的方案整理成一份可直接发给团队的试行通知，补上反馈方式和复盘日期。';update();
+   const text=brief.value;
+   await size(1460,998);await shot('iteration');
+   click('remove');ok(!files.length&&prior.sources.length===1,'independent files');
+   click('start');ok(m.open&&m.textContent.includes('确认发布新需求')&&m.textContent.includes(prior.title),'explicit follow-up confirmation');close();
+   click('new');ok(!baseTask&&brief.value===fresh&&!$('.pin').disabled,'restore ordinary draft');
+   job=prior;page();click('iterate');ok(brief.value===text&&!files.length&&writing&&rounds===2,'restore iteration draft');
+   const link={id:prior.id,version:1,...previousOf(prior)};
+   switchDraft(null,true);
+   job={...prior,id:'second',title:text,writing:true,brief:text,previous:link};page();
+   ok(!!$('.iterationLinks')&&$('.iterationLinks').textContent.includes('第 2 版'),'history linkage');
+   click('iterate');ok($('#iteration').textContent.includes('第 3 版')&&!brief.value,'third version');
+   await size(935,667);ok(fit(),'compact follow-up');
+   click('new');click('direct');click('example');
+   if(m.open)click('fill');
+   ok(directing&&!writing&&$('#fieldLabel').textContent.includes('验收')&&fit(),'command controls');
+   const change=(sel,v)=>{const e=$(sel);e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}))};
+   change('#stopRule','rounds');ok($('#minuteCap').disabled&&directionLimits().minutes===0,'rounds only');
+   change('#stopRule','clock');ok($('#turnCap').disabled&&directionLimits().rounds===0,'time only');
+   change('#stopRule','both');change('#turnCap','3');change('#minuteCap','45');
+   ok($('#writeProject').disabled&&activePlan().workspace===null,'no implicit write');
+   projects[0]={id:'plan',name:'示例项目',root:'D:\\示例项目',desktop:true};routes[0]='cli';captions[0]='示例项目 / 桌面新会话';update();
+   ok(!$('#writeProject').disabled&&!$('#writeProject').checked,'explicit project');
+   checks=[{ok:true},{ok:true}];$('#writeProject').click();click('start');
+   ok(m.open&&m.textContent.includes('3 轮或 45 分钟')&&m.textContent.includes('允许 Codex 修改')&&m.textContent.includes('7 次答复'),'confirm limits and workspace');close();
+   click('discuss');click('direct');ok(!$('#writeProject').checked,'write permission resets');
+   await size(1500,1050);await shot('direct');
+   setPair(null);click('demo');click('try');
+   await ready(()=>job?.command&&job.status==='approved');
+   ok(job.steps.map(s=>s.kind).join(',')==='dispatch,execute,inspect,execute,inspect','serial execution');
+   ok(job.steps.every(s=>s.answer.filter(Boolean).length===1)&&job.command.summary.includes('验收通过'),'verified summary');
+   ok($('#task').textContent.includes('执行与验收')&&!$('#task').textContent.includes('双方表决'),'command report');await shot('accepted');
+   click('tab');$('[data-target=steps]').click();
+   ok($$('.result').length===1&&$('#task').textContent.includes('Antigravity'),'single active role');
+  }
   post('testDone',{result:'OK '+results.length+' '+results.join(', ')});
  }catch(e){post('testDone',{result:'FAILED '+e.message+' '+e.stack+' after '+results.join(', ')})}
 })();

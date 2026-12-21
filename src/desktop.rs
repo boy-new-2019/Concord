@@ -124,7 +124,8 @@ fn html(reader: bool) -> String {
     .join("\n");
     let mut js = include_str!("../ui/app.js")
         .replace("/*SELECTION*/", include_str!("../ui/selection.js"))
-        .replace("/*READER*/", include_str!("../ui/reader.js"));
+        .replace("/*READER*/", include_str!("../ui/reader.js"))
+        .replace("/*DIRECTION*/", include_str!("../ui/direction.js"));
     if cfg!(feature = "ui-test") {
         js.push_str(include_str!("../tests/ui.js"));
     }

@@ -30,6 +30,294 @@ fn fill(j: &mut Job, n: usize, a: &str, b: &str) {
 fn guid() -> String {
     Uuid::new_v4().to_string()
 }
+fn completed_parent() -> Job {
+    let mut p = test_job(true, 1);
+    p.editor = 1;
+    p.brief = "保留原始要求".into();
+    p.group_name = "样例组合".into();
+    p.sources.push(Source {
+        name: "原附件".into(),
+        content: "已移除的附件".into(),
+        ..Default::default()
+    });
+    for n in 0..3 {
+        fill(&mut p, n, "不需要传递的过程甲", "不需要传递的过程乙");
+    }
+    fill(&mut p, 3, "", "初次合并稿");
+    fill(&mut p, 4, "[同意]\n意见甲", "[同意]\n意见乙");
+    assert_eq!(p.advance().unwrap(), None);
+    p.demo = false;
+    p.pins = [guid(), guid()];
+    p.routes = ["cli".into(), "app".into()];
+    p.projects = std::array::from_fn(|i| {
+        Some(crate::projects::Project {
+            id: format!("proj-{i}"),
+            name: format!("项目{i}"),
+            root: String::new(),
+            desktop: true,
+        })
+    });
+    p
+}
+fn follow_request(p: &Job) -> Job {
+    Job {
+        brief: "追加实验设计".into(),
+        rounds: 2,
+        pins: p.pins.clone(),
+        routes: p.routes.clone(),
+        sources: vec![Source {
+            name: "补充".into(),
+            content: "本次附加材料".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+#[test]
+fn follow_up_preserves_binding_and_separates_records() {
+    let p = completed_parent();
+    let original = json!(&p);
+    let mut j = follow_request(&p);
+    j.init_follow_up(&p).unwrap();
+    assert_eq!(json!(&p), original);
+    assert!(original.get("previous").is_none());
+    assert_ne!(j.id, p.id);
+    assert_eq!(j.projects, p.projects);
+    assert_eq!(j.pins, p.pins);
+    assert_eq!(j.routes, p.routes);
+    assert_eq!(j.group_name, p.group_name);
+    assert_eq!(j.steps.len(), 7);
+    assert!(
+        j.steps
+            .iter()
+            .all(|s| !s.has(0) && !s.has(1) && !s.pending())
+    );
+    assert!(!j.finished() && !j.writing && j.editor == 0);
+    queue::prepare_project(&mut j, &|_| panic!("must never create a new session")).unwrap();
+    for (i, text) in runner::work(&j, 0).unwrap() {
+        for part in [
+            "保留原始要求",
+            "初次合并稿",
+            "意见甲",
+            "意见乙",
+            "追加实验设计",
+            "本次附加材料",
+        ] {
+            assert!(text.contains(part));
+        }
+        for part in ["不需要传递", "已移除的附件", &p.id, &p.pins[i]] {
+            assert!(!text.contains(part));
+        }
+        assert!(runner::accept(&mut j, 0, i, "错误会话", &guid()).is_err());
+    }
+    let roundtrip: Job = serde_json::from_value(json!(j)).unwrap();
+    assert_eq!(roundtrip.prompt(0, 0).unwrap(), j.prompt(0, 0).unwrap());
+    assert!(roundtrip.report().contains("初次合并稿"));
+}
+#[test]
+fn follow_up_uses_last_revision_and_does_not_nest_snapshots() {
+    let mut p = completed_parent();
+    p.steps[4].answer[0] = Some("[保留]\n应补充".into());
+    p.status = "running".into();
+    assert_eq!(p.advance().unwrap(), Some(5));
+    p.demo = true;
+    fill(&mut p, 5, "", "最新修订稿");
+    fill(&mut p, 6, "[保留]\n仍有异议", "[同意]\n已核对");
+    p.advance().unwrap();
+    p.demo = false;
+    let mut j = follow_request(&p);
+    j.writing = true;
+    j.init_follow_up(&p).unwrap();
+    let prompt = j.prompt(0, 1).unwrap();
+    assert!(
+        prompt.contains("待复核") && prompt.contains("最新修订稿") && prompt.contains("仍有异议")
+    );
+    assert!(!prompt.contains("初次合并稿"));
+    j.demo = true;
+    for n in 0..5 {
+        fill(&mut j, n, "甲", "乙");
+    }
+    fill(&mut j, 5, "第二版结果", "");
+    fill(&mut j, 6, "[同意]\n通过", "[同意]\n通过");
+    j.advance().unwrap();
+    j.demo = false;
+    let mut next = follow_request(&j);
+    next.brief = "改写第三版".into();
+    next.init_follow_up(&j).unwrap();
+    let previous = next.previous.as_ref().unwrap();
+    assert_eq!(previous.id, j.id);
+    assert_eq!(previous.version, 2);
+    let prompt = next.prompt(0, 0).unwrap();
+    assert!(prompt.contains("第二版结果") && !prompt.contains("最新修订稿"));
+    assert!(next.prompt(6, 0).is_err());
+}
+#[test]
+fn invalid_follow_up_never_falls_back_to_fresh_session() {
+    let p = completed_parent();
+    for status in ["paused", "failed", "running", "queued"] {
+        let mut bad = p.clone();
+        bad.status = status.into();
+        assert!(follow_request(&p).init_follow_up(&bad).is_err());
+    }
+    let mut bad = p.clone();
+    bad.demo = true;
+    assert!(follow_request(&p).init_follow_up(&bad).is_err());
+    let mut changed = follow_request(&p);
+    changed.pins[0] = guid();
+    assert!(changed.init_follow_up(&p).is_err());
+    let mut missing = p.clone();
+    missing.pins[0].clear();
+    assert!(follow_request(&missing).init_follow_up(&missing).is_err());
+    let mut incomplete = p.clone();
+    incomplete.steps[4].answer[0] = None;
+    assert!(follow_request(&p).init_follow_up(&incomplete).is_err());
+    let mut large = p.clone();
+    large.steps[3].answer[1] = Some("x".repeat(360000));
+    assert!(follow_request(&p).init_follow_up(&large).is_err());
+    let mut manual = p.clone();
+    manual.pins[0].clear();
+    manual.projects[0] = None;
+    manual.routes[0] = "manual".into();
+    let mut j = follow_request(&manual);
+    j.init_follow_up(&manual).unwrap();
+    assert_eq!(j.routes[0], "manual");
+}
+
+fn directed(rounds: u32, minutes: u32) -> Job {
+    let mut j = Job {
+        brief: "核验项目目标".into(),
+        demo: true,
+        rounds,
+        command: Some(crate::direction::Direction {
+            minutes,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    j.init().unwrap();
+    j
+}
+fn answer_one(j: &mut Job, seat: usize, answer: &str) -> String {
+    let n = j.advance().unwrap().unwrap();
+    let v = runner::work(j, n).unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].0, seat);
+    assert!(runner::accept(j, n, 1 - seat, answer, "").is_err());
+    runner::accept(j, n, seat, answer, "").unwrap();
+    v[0].1.clone()
+}
+#[test]
+fn command_order_and_early_pass() {
+    let mut j = directed(6, 20);
+    answer_one(&mut j, 1, "[派工]\n验证初始");
+    let a = answer_one(&mut j, 0, "首次交付");
+    assert!(a.contains("验证初始"));
+    let a = answer_one(&mut j, 1, "[继续]\n缺证据\n[下一步]\n补证书");
+    assert!(a.contains("首次交付"));
+    let mut j: Job = serde_json::from_value(json!(j)).unwrap();
+    let a = answer_one(&mut j, 0, "二次交付");
+    assert!(a.contains("补证书") && a.contains("首次交付"));
+    let a = answer_one(&mut j, 1, "[通过]\n核对完成");
+    assert!(a.contains("二次交付"));
+    assert_eq!(j.advance().unwrap(), None);
+    assert_eq!(j.status, "approved");
+    assert!(j.final_text().contains("二次交付") && j.final_text().contains("核对完成"));
+    assert!(j.report().contains("指挥执行"));
+    j.demo = false;
+    j.pins = [guid(), guid()];
+    j.routes = ["cli".into(), "app".into()];
+    let mut next = follow_request(&j);
+    next.init_follow_up(&j).unwrap();
+    assert!(next.prompt(0, 1).unwrap().contains("二次交付"));
+}
+#[test]
+fn command_round_cap_and_fail_closed() {
+    let mut j = directed(1, 0);
+    assert!(runner::accept(&mut j, 0, 1, "[通过]\n提前通过", "").is_err());
+    answer_one(&mut j, 1, "[派工]\n任务");
+    answer_one(&mut j, 0, "一轮反馈");
+    let n = j.advance().unwrap().unwrap();
+    for invalid in [
+        "[通过]",
+        "说明\n[通过]",
+        "[通过]\n未完成\n[继续]\n尚需核对",
+        "[通过]\n[下一步]\n未完成",
+        "[继续]\n未完成 [下一步] 重试",
+        "[继续]\n[下一步]\n重试",
+        "[继续]\n缺证据",
+        "[继续]\n缺证据\n[下一步]",
+    ] {
+        assert!(runner::accept(&mut j, n, 1, invalid, "").is_err());
+        assert_eq!(j.current(), Some(n));
+    }
+    answer_one(&mut j, 1, "[继续]\n还需核验\n[下一步]\n继续验证");
+    assert_eq!(j.advance().unwrap(), None);
+    assert_eq!(j.status, "disputed");
+    assert!(j.final_text().contains("轮数上限"));
+    let mut j = directed(0, 1);
+    answer_one(&mut j, 1, "[阻塞]\n无访问权");
+    assert_eq!(j.advance().unwrap(), None);
+    assert!(j.final_text().contains("无访问权"));
+    for (r, m) in [(0, 0), (101, 0), (0, 1441)] {
+        j.rounds = r;
+        j.command.as_mut().unwrap().minutes = m;
+        assert!(j.init().is_err());
+    }
+}
+#[test]
+fn command_budget_stops_during_execution_and_persists() {
+    let mut j = directed(0, 1);
+    answer_one(&mut j, 1, "[派工]\n目标");
+    j.command.as_mut().unwrap().elapsed_ms = 59925;
+    runner::run(&mut j, &Control::default(), |_| Ok(())).unwrap();
+    assert_eq!(j.status, "disputed");
+    assert_eq!(j.steps.len(), 2);
+    assert!(!j.steps[1].has(0));
+    let d = j.command.as_ref().unwrap();
+    assert_eq!(d.elapsed_ms, 60000);
+    assert!(d.active_since.is_none());
+    assert!(j.final_text().contains("时间上限"));
+    let mut j = directed(1, 1);
+    let ctl = Control::default();
+    ctl.pause.store(true, Ordering::Release);
+    j.command.as_mut().unwrap().elapsed_ms = 15000;
+    runner::run(&mut j, &ctl, |_| Ok(())).unwrap();
+    assert_eq!(j.status, "paused");
+    let mut j: Job = serde_json::from_value(json!(j)).unwrap();
+    let d = j.command.as_mut().unwrap();
+    assert!(d.elapsed_ms >= 15000 && d.active_since.is_none());
+    d.active_since = Some(chrono::Utc::now().timestamp_millis() - 50000);
+    runner::run(&mut j, &Control::default(), |_| Ok(())).unwrap();
+    assert_eq!(j.status, "disputed");
+    assert!(!j.steps[0].has(1));
+}
+#[test]
+fn command_write_projects_exclude_overlaps() {
+    let mut s = crate::scheduler::Scheduler::default();
+    let mut a = directed(2, 0);
+    assert_eq!(a.sandbox(), "read-only");
+    let p = crate::projects::Project {
+        id: "p".into(),
+        root: "C:/sample-repo".into(),
+        name: "示例".into(),
+        desktop: false,
+    };
+    a.command.as_mut().unwrap().workspace = Some(p.clone());
+    assert_eq!(a.sandbox(), "workspace-write");
+    assert!(crate::direction::validate_workspace(&a).is_err());
+    s.admit(&a).unwrap();
+    let mut b = directed(2, 0);
+    b.command.as_mut().unwrap().workspace = Some(crate::projects::Project {
+        root: "C:/sample-repo/sub".into(),
+        ..p
+    });
+    assert!(s.blocked(&b));
+    s.enqueue(b);
+    assert!(s.next().is_none());
+    s.release(&a.id);
+    assert!(s.next().is_some());
+}
+
 #[test]
 fn workflow_sizes() {
     for w in [true, false] {
@@ -371,6 +659,17 @@ fn legacy_round_trip() {
         assert!(folder(&j.id).is_ok());
         let index = load::<Value>(&p.join("index.json")).unwrap();
         assert!(index["id"] == j.id);
+        if !j.demo && j.finished() {
+            // Dry run only. Do not bind clients, submit, persist or print private values.
+            let mut follow = follow_request(&j);
+            follow.sources = j.sources.clone();
+            follow.options = j.options.clone();
+            follow.init_follow_up(&j).unwrap();
+            assert!(
+                follow.pins == j.pins && follow.routes == j.routes && follow.projects == j.projects
+            );
+            assert!(follow.previous.as_ref().unwrap().result == j.final_text());
+        }
         tasks += 1;
         steps += j.steps.len();
     }

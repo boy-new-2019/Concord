@@ -3,6 +3,7 @@ mod app;
 mod bridge;
 mod catalog;
 mod desktop;
+mod direction;
 mod files;
 mod model;
 mod process;

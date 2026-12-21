@@ -232,6 +232,26 @@ impl Rpc {
     }
 }
 
+// With no Windows sandbox configured, exec can silently downgrade
+// workspace-write to read-only. Don't change the user's sandbox settings.
+pub fn check_write_support(j: &Job) -> Result<()> {
+    let Some(p) = j.workspace() else {
+        return Ok(());
+    };
+    let mut rpc = Rpc::new(&j.options)?;
+    let config = rpc
+        .call("config/read", json!({"cwd":p.root,"includeLayers":false}))
+        .context("无法核对 Codex 的 Windows 沙箱设置，未开始派工")?;
+    ensure!(
+        matches!(
+            config["config"]["windows"]["sandbox"].as_str(),
+            Some("elevated" | "unelevated")
+        ),
+        "Codex 未启用 Windows 沙箱，项目写入可能退回只读。请在 Codex 中核对沙箱设置，或新建只读任务。"
+    );
+    Ok(())
+}
+
 // Create only the empty project thread through App Server. Once the server
 // releases the writer, exec resume keeps the original source, project and ID.
 // Never fall back to a fresh exec thread on a desktop initialization error.
@@ -242,7 +262,7 @@ pub fn prepare_project(j: &mut Job, publish: &impl Fn(&mut Job) -> Result<()>) -
     let p = crate::projects::resolve(0, j.projects[0].as_ref().unwrap())?;
     let mut rpc = Rpc::new(&j.options)?;
     let mut params = json!({"cwd":p.root,"projectId":p.id,"ephemeral":false,
-        "approvalPolicy":"never","sandbox":"read-only","historyMode":"paginated","threadSource":"user"});
+        "approvalPolicy":"never","sandbox":j.sandbox(),"historyMode":"paginated","threadSource":"user"});
     if !j.options.model_c.is_empty() {
         params["model"] = json!(j.options.model_c);
     }
@@ -270,7 +290,9 @@ pub fn prepare_project(j: &mut Job, publish: &impl Fn(&mut Job) -> Result<()>) -
             .chars()
             .take(15)
             .collect::<String>(),
-        if j.writing {
+        if j.command.is_some() {
+            "指挥执行"
+        } else if j.writing {
             "协同写作"
         } else {
             "双向研讨"
@@ -343,6 +365,10 @@ pub fn admit(
     let o = &j.options;
     ensure!(!process::stopped(Some(stop)), "已中断");
     let history = db("thread_history")?;
+    ensure!(
+        j.workspace().is_none(),
+        "原 Codex 会话正由桌面端占用，无法确认项目写入权限。请释放该会话后从断点继续。"
+    );
     if !s.pending() {
         check(id, o)?;
         let mut rpc = Rpc::new(o)?;
@@ -359,6 +385,11 @@ pub fn admit(
         s.queue_turn.clear();
         s.queue_phase = "submitting".into();
         publish(&s)?;
+        if process::stopped(Some(stop)) {
+            s.queue_phase = "withdrawn".into();
+            publish(&s)?;
+            bail!("已中断")
+        }
         let v=match rpc.call("thread/queue/add",json!({"threadId":id,"clientUserMessageId":s.queue_client,"input":[{"type":"text","text":prompt}]})){
    Ok(r)=>r,Err(e)=>{if rpc.rejected{s.queue_phase="failed".into();publish(&s)?}return Err(e)}
   };

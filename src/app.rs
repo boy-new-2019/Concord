@@ -1,6 +1,6 @@
 //! UI messages and worker lifecycle. WebView2 is only used on the STA thread.
 use crate::{bridge, catalog, desktop, files, model::*, process, runner};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     process::Command,
@@ -136,6 +136,11 @@ impl App {
             !j.finished() && (!only || j.retryable()),
             "当前步骤无法继续或无需补取"
         );
+        if let Some(plan) = &mut j.command {
+            plan.validate(j.rounds)?;
+            plan.settle_interrupted();
+            ensure!(!only, "请从当前指挥步骤继续");
+        }
         j.codex_only = only;
         j.options = self.settings.with_models(&j.options);
         if self.tasks.blocked(&j) {
@@ -156,8 +161,12 @@ impl App {
     }
     fn launch(&mut self, j: &mut Job) -> Result<()> {
         catalog::bind(j)?;
+        crate::direction::validate_workspace(j)?;
         let ctl = self.tasks.admit(j)?;
         j.status = "running".into();
+        if let Some(plan) = &mut j.command {
+            plan.active_since = Some(chrono::Utc::now().timestamp_millis());
+        }
         j.issue = None;
         if let Err(e) = j.persist() {
             self.tasks.release(&j.id);
@@ -185,6 +194,7 @@ impl App {
                 };
                 if let Some(msg) = issue {
                     j.status = "failed".into();
+                    if let Some(plan) = &mut j.command { plan.settle_interrupted(); }
                     j.issue = Some(msg);
                     if j.persist().is_err() {
                         emit(
@@ -195,7 +205,7 @@ impl App {
                     }
                     emit(&tx, "update", json!(j));
                 }
-                emit(&tx, "idle", json!({"id":j.id,"finished":j.finished()}));
+                emit(&tx, "idle", json!({"id":j.id,"finished":j.finished() && (j.command.is_none() || j.status=="approved")}));
             });
         if let Err(e) = worker {
             self.tasks.release(&j.id);
@@ -219,10 +229,15 @@ impl App {
         }
         while let Some(mut j) = self.tasks.next() {
             if let Err(e) = self.launch(&mut j) {
-                let held = self.tasks.hold_shared(&j.pins);
+                let held = self
+                    .tasks
+                    .hold_shared(&crate::scheduler::Reservation::from(&j));
                 self.park(j, Some(process::short(&format!("{e:#}"))));
                 for q in held {
-                    self.park(q, Some("共用会话的前一任务启动失败，请核对后继续。".into()));
+                    self.park(
+                        q,
+                        Some("共用会话或项目的前一任务启动失败，请核对后继续。".into()),
+                    );
                 }
             } else {
                 // Never navigate away from another task or overwrite a new draft.
@@ -238,7 +253,7 @@ impl App {
             for q in self.tasks.hold_shared(&pins) {
                 self.park(
                     q,
-                    Some("共用会话的前一任务未正常完成，请核对后再继续。".into()),
+                    Some("共用会话或项目的前一任务未正常完成，请核对后再继续。".into()),
                 );
             }
         }
@@ -307,6 +322,10 @@ impl App {
                 self.refresh(false)
             }
             "group" => self.send("groupChanged", catalog::change(target, &v["group"])?),
+            "workRoot" => {
+                let p = crate::direction::target(id, None).ok();
+                self.send("workRoot", json!({"id":id,"project":p}))
+            }
             "projects" => {
                 let tx = self.tx.clone();
                 let ticket = v["ticket"].clone();
@@ -413,8 +432,11 @@ impl App {
                         demo: true,
                         writing: req.writing,
                         editor: req.editor,
-                        rounds: 1,
-                        brief: if req.writing {
+                        rounds: if req.command.is_some() { 2 } else { 1 },
+                        command: req.command.as_ref().map(|_| Default::default()),
+                        brief: if req.command.is_some() {
+                            "为一次组会制定并核验 30 分钟议程。"
+                        } else if req.writing {
                             "写一篇短文，说明怎样让课题组例会更有效。"
                         } else {
                             "讨论如何把每周一小时的研究组例会缩短到半小时。"
@@ -424,6 +446,7 @@ impl App {
                     }
                 } else {
                     Job {
+                        command: req.command,
                         brief: req.brief,
                         sources: req.sources,
                         writing: req.writing,
@@ -438,7 +461,13 @@ impl App {
                         ..Default::default()
                     }
                 };
-                j.init()?;
+                if let Some(value) = v.get("parentId") {
+                    let parent_id = value.as_str().context("缺少原任务编号")?;
+                    let parent = Job::read(parent_id).context("原任务不可用，请重新查看原任务")?;
+                    j.init_follow_up(&parent)?;
+                } else {
+                    j.init()?;
+                }
                 ensure!(!j.dir()?.exists(), "任务编号已占用，请重新提交");
                 self.start(j, false, true)?
             }
@@ -508,7 +537,7 @@ impl App {
                     self.send(
                         "notice",
                         json!(if cmd == "invite" {
-                            "接入指令已复制，请粘贴到对应桌面应用的新会话"
+                            "接入指令已复制，请粘贴到对应的桌面对话中"
                         } else {
                             "已复制"
                         }),
@@ -546,6 +575,8 @@ impl App {
                 ensure!(all || j.finished(), "终审尚未完成");
                 let title = if all {
                     "全过程"
+                } else if j.command.is_some() {
+                    "执行与验收"
                 } else if j.writing {
                     "合并稿"
                 } else {

@@ -10,21 +10,24 @@
 <div id="history"></div>
 <div class="bottom">
 <button data-do="demo"><i data-icon="play"></i>离线演示</button>
-<button data-do="settings"><i data-icon="settings"></i>连接设置<span class="version">v1.2</span></button>
+<button data-do="settings"><i data-icon="settings"></i>连接设置<span class="version">v2.0</span></button>
 </div>
 <div id="sideGrip" class="grip" role="separator" aria-orientation="vertical" aria-label="调整任务栏宽度" tabindex="0" title="拖动调整任务栏，双击恢复默认"></div>
 </aside>
 <div id="right"><header><div class="row"><button id="sideToggle" class="icon" title="收起或展开任务栏" aria-label="收起或展开任务栏" data-do="side"><i data-icon="sidebar"></i></button><div id="crumb">工作台</div></div><div class="row"><button id="health" data-do="settings">检测连接中</button><span class="sep"></span><button data-do="help"><i data-icon="help"></i>使用指南</button></div></header>
 <main id="main">
 <section id="home">
-<div class="intro"><h1>新建协作任务</h1><p>Codex 与 Antigravity 独立作答，交换意见，逐轮完善。</p></div>
+<div class="intro iterationIntro"><h1>继续迭代</h1><p>提出新需求，上一版记录会完整保留。</p></div>
+<div id="iteration" hidden></div>
+<div class="intro regularIntro"><h1>新建协作任务</h1><p id="modeIntro">Codex 与 Antigravity 独立作答，交换意见，逐轮完善。</p></div>
 <div class="modes">
 <button data-do="discuss" class="mode selected"><div class="glyph"><i data-icon="chat"></i></div><div><b>双向研讨</b><small>交叉质询，形成可验证的结论</small></div><em></em></button>
 <button data-do="write" class="mode"><div class="glyph"><i data-icon="pen"></i></div><div><b>协同写作</b><small>独立成稿，互相评审与润色</small></div><em></em></button>
+<button data-do="direct" class="mode"><div class="glyph"><i data-icon="sliders"></i></div><div><b>指挥执行</b><small>Antigravity 派工，Codex 执行</small></div><em></em></button>
 </div>
 <div class="pairbox box">
 <div class="line bundleBar">
-<div class="row"><i data-icon="link"></i><b>会话组合</b><select id="groups" aria-label="加载保存的会话组合"><option>自定义</option></select><span id="dirty" class="badge warn" hidden>已修改</span></div>
+<div class="row"><i data-icon="link"></i><b class="pairName">会话组合</b><b class="pinnedLabel">沿用原会话</b><select id="groups" aria-label="加载保存的会话组合"><option>自定义</option></select><span id="dirty" class="badge warn" hidden>已修改</span></div>
 <div class="row"><button class="tiny" data-do="reloadModels" title="重新获取两端的可用模型和推理强度">刷新模型</button><button class="tiny accent" data-do="saveGroup">保存组合</button><button class="tiny" data-do="manage">管理</button></div>
 </div>
 <div class="channels">
@@ -39,6 +42,15 @@
 <div class="editor"><textarea id="brief" maxlength="60000" spellcheck="false"></textarea>
 <div id="files"></div>
 <div class="line tools"><button class="tiny" data-do="add" title="支持 PDF、DOCX、MD、TXT、TeX、Bib、CSV、JSON"><i data-icon="clip"></i>添加材料</button><small id="count">0 字</small></div></div>
+<div id="directionOptions">
+<div class="limits">
+<label>停止条件<select id="stopRule"><option value="both">先到即停</option><option value="rounds">仅按轮数</option><option value="clock">仅按时间</option></select></label>
+<label>最多轮数<input id="turnCap" type="number" min="1" max="100" step="1" value="5"></label>
+<label>时限（分钟）<input id="minuteCap" type="number" min="1" max="1440" step="1" value="60"></label>
+</div>
+<small id="timeHint"></small>
+<div class="workAccess"><label><input id="writeProject" type="checkbox">允许 Codex 修改项目并运行测试</label><small id="projectPath"></small></div>
+</div>
 <div class="prefs"><div><div class="row"><b>迭代轮数</b><span id="roundhelp" class="tip" title="1 到 10 轮，每轮含两份评审与两份修订。"><i data-icon="info"></i></span></div>
 <div class="stepper"><button data-do="minus" aria-label="减少轮数"><i data-icon="minus"></i></button><strong id="rounds">5</strong><button data-do="plus" aria-label="增加轮数"><i data-icon="plus"></i></button></div></div>
 <div><div class="row"><b id="lead">汇总方</b><span class="tip" title="负责合并最新的两份结果。双方都会独立审查合并后的同一版本。"><i data-icon="info"></i></span></div>

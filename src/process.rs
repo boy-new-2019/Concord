@@ -359,7 +359,7 @@ pub fn call(j: &Job, i: usize, body: &str, stop: &AtomicBool) -> Result<(String,
         vec![
             "exec",
             "--sandbox",
-            "read-only",
+            j.sandbox(),
             "--skip-git-repo-check",
             "--json",
             "--output-last-message",
@@ -376,7 +376,13 @@ pub fn call(j: &Job, i: usize, body: &str, stop: &AtomicBool) -> Result<(String,
             "--disable-slash-commands",
         ]
     };
-    let cwd = project_context(j, i, &dir, &mut args);
+    let mut cwd = project_context(j, i, &dir, &mut args);
+    if i == 0
+        && let Some(w) = j.workspace()
+    {
+        crate::direction::validate_workspace(j)?;
+        cwd = Path::new(&w.root);
+    }
     let models = model_args(&j.options, i);
     args.extend(models.iter().map(String::as_str));
     if !fresh {

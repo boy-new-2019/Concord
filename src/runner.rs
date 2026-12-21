@@ -48,6 +48,7 @@ fn manual(j: &Job, i: usize, prompt: &str, ctl: &Control) -> Result<(String, Str
     let reply = p.join(format!("out-{key}.md"));
     let end = format!("\nEND-{key}");
     write(&p.join(format!("in-{key}.md")), prompt)?;
+    ensure!(!ctl.stopped(), "已中断");
     write(&p.join("inbox.txt"), key)?;
     if j.routes[i] == "app" {
         if let Some(p) = j.projects[1].as_ref().filter(|p| p.desktop) {
@@ -64,6 +65,7 @@ fn manual(j: &Job, i: usize, prompt: &str, ctl: &Control) -> Result<(String, Str
                 }
             }
         }
+        ensure!(!ctl.stopped(), "已中断");
         bridge::send(j, key)?
     }
     let t = Instant::now();
@@ -83,6 +85,11 @@ fn manual(j: &Job, i: usize, prompt: &str, ctl: &Control) -> Result<(String, Str
 }
 fn sample(j: &Job, s: &Step, i: usize) -> String {
     match (s.kind.as_str(),i){
+  ("dispatch",1)=>"[派工]\n制定 30 分钟例会议程，必须包含讨论、决策、责任人和复查安排。请给出逐项用时。",
+  ("execute",0) if s.round==1=>"讨论 25 分钟，形成行动项 5 分钟。总计 30 分钟。",
+  ("inspect",1) if s.round==1=>"[继续]\n核算时长为 25 + 5 = 30 分钟。但缺少责任人和复查时间。\n[下一步]\n补齐两项，并重新核对总时长。",
+  ("execute",0)=>"讨论 25 分钟，决策 5 分钟。主持人记录每项负责人，下周会前核对完成情况。总计 30 分钟。",
+  ("inspect",1)=>"[通过]\n已核对 25 + 5 = 30 分钟。责任人、决策和复查安排均已明确。",
   ("draft",0) if j.writing=>"# 让组会留下决定\n\n每人汇报十分钟，结束时留下本周计划。",
   ("draft",1) if j.writing=>"# 把问题带进组会\n\n先读一页材料，再讨论最需要协助的环节。",
   ("draft",0)=>"建议把研究组例会从 60 分钟缩短到 30 分钟，保留 5 分钟明确行动项。",
@@ -97,6 +104,10 @@ fn sample(j: &Job, s: &Step, i: usize) -> String {
  }.into()
 }
 pub fn accept(j: &mut Job, n: usize, i: usize, answer: &str, session: &str) -> Result<()> {
+    ensure!(
+        i < 2 && j.steps[n].owner(j.editor).is_none_or(|seat| seat == i),
+        "当前步骤不接受该端答复"
+    );
     let a = answer.trim();
     let id = session.to_lowercase();
     if !j.demo && j.routes[i] != "manual" {
@@ -115,6 +126,9 @@ pub fn accept(j: &mut Job, n: usize, i: usize, answer: &str, session: &str) -> R
         "答复为空或超过 40 万字符"
     );
     let s = &mut j.steps[n];
+    if j.command.is_some() && i == 1 {
+        crate::direction::validate_answer(s, a)?;
+    }
     if s.vote() {
         let (verdict, why) = a.split_once('\n').context("终审缺少理由")?;
         ensure!(
@@ -135,7 +149,7 @@ pub fn work(j: &Job, n: usize) -> Result<Vec<(usize, String)>> {
     let s = &j.steps[n];
     let mut jobs = vec![];
     for i in 0..2 {
-        if (j.codex_only && i != 0) || (s.solo() && j.editor != i) || s.has(i) {
+        if (j.codex_only && i != 0) || s.owner(j.editor).is_some_and(|seat| seat != i) || s.has(i) {
             continue;
         }
         jobs.push((i, j.prompt(n, i)?));
@@ -158,6 +172,7 @@ fn cycle(
             j.steps[n].error = Default::default()
         }
         publish(j)?;
+        ensure!(!ctl.stopped(), "已中断");
         let work = work(j, n)?;
         if !j.demo && j.routes[0] == "cli" && !j.pins[0].is_empty() {
             if let Some((_, body)) = work.iter().find(|(i, _)| *i == 0) {
@@ -209,6 +224,9 @@ fn cycle(
                         }
                     })();
                     let mut job = shared.lock().unwrap();
+                    if job.command.is_some() && ctl.stopped() {
+                        return Ok(());
+                    }
                     if let Err(e) = result.and_then(|(a, id)| accept(&mut job, n, i, &a, &id)) {
                         if ctl.stopped() {
                             return Ok(());
@@ -247,12 +265,78 @@ pub fn run(
     ctl: &Control,
     publish: impl Fn(&mut Job) -> Result<()> + Sync,
 ) -> Result<()> {
+    if j.command.is_none() {
+        return run_steps(j, ctl, publish);
+    }
+    let start = Instant::now();
+    let plan = j.command.as_mut().unwrap();
+    plan.validate(j.rounds)?;
+    plan.settle_interrupted();
+    let prior = plan.elapsed_ms;
+    let budget = plan.remaining();
+    if budget == Some(Duration::ZERO) {
+        j.end_command(false, "已达运行时间上限");
+        return publish(j);
+    }
+    let stamp = |j: &mut Job, active: bool| {
+        let plan = j.command.as_mut().unwrap();
+        let elapsed = start.elapsed();
+        plan.elapsed_ms = prior.saturating_add(
+            budget
+                .map_or(elapsed, |limit| elapsed.min(limit))
+                .as_millis() as u64,
+        );
+        plan.active_since = active.then(|| chrono::Utc::now().timestamp_millis());
+    };
+    stamp(j, true);
+    publish(j)?;
+    let expired = AtomicBool::new(false);
+    thread::scope(|scope| {
+        // The same cancellation flag already interrupts CLI, queue and file waits.
+        // Dropping the sender wakes the timer on early exit, including unwinding.
+        let (done, rx) = std::sync::mpsc::channel::<()>();
+        if let Some(limit) = budget {
+            let expired = &expired;
+            scope.spawn(move || {
+                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    rx.recv_timeout(limit.saturating_sub(start.elapsed()))
+                {
+                    expired.store(true, Ordering::Release);
+                    ctl.cancel.store(true, Ordering::Release);
+                }
+            });
+        }
+        let result = run_steps(j, ctl, |j| {
+            stamp(j, true);
+            if budget.is_some_and(|limit| start.elapsed() >= limit) {
+                expired.store(true, Ordering::Release);
+                ctl.cancel.store(true, Ordering::Release);
+            }
+            publish(j)
+        });
+        drop(done);
+        result
+    })?;
+    stamp(j, false);
+    if expired.load(Ordering::Acquire) || budget.is_some_and(|limit| start.elapsed() >= limit) {
+        j.end_command(false, "已达运行时间上限");
+    }
+    publish(j)
+}
+fn run_steps(
+    j: &mut Job,
+    ctl: &Control,
+    publish: impl Fn(&mut Job) -> Result<()> + Sync,
+) -> Result<()> {
     let mut boxes = vec![];
     let result = (|| {
         ensure!(!j.codex_only || j.retryable(), "没有待补的 Codex 答复");
         j.status = "running".into();
         j.issue = None;
         if !j.demo {
+            ensure!(!ctl.stopped(), "已中断");
+            queue::check_write_support(j)?;
+            ensure!(!ctl.stopped(), "已中断");
             for i in 0..if j.codex_only { 1 } else { 2 } {
                 if j.routes[i] != "cli" {
                     setup(j, i)?;
@@ -276,5 +360,9 @@ pub fn run(
     for p in boxes {
         let _ = write(&p.join("inbox.txt"), "STOP");
     }
-    publish(j)
+    if j.command.is_some() {
+        Ok(())
+    } else {
+        publish(j)
+    }
 }

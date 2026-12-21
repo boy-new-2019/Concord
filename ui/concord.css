@@ -176,3 +176,34 @@ dialog:has(.pinSwitch) .foot button:first-child{margin-right:auto;color:var(--so
 .hist.running.active,.hist.queued.active,.hist.running:hover,.hist.queued:hover{background-color:#e9edff}
 .hist small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:5px;font-size:12px;color:#087964}
 .hist.queued small{color:#88621b}
+/* Follow-up drafts and links between versions of the same task. */
+#home:not(.iterating) .iterationIntro,#home.iterating .regularIntro,
+#home:not(.iterating) .pinnedLabel,#home.iterating :is(.pairName,#groups,[data-do=manage],[data-do=saveGroup]){display:none}
+#home.iterating .pin:disabled{opacity:1;cursor:default;background:transparent}
+#iteration:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#eef1ff;border:1px solid #d9dfff;border-radius:12px;margin:12px 0;padding:13px 16px}
+.iterationText{flex:1 1 340px;min-width:0}
+.iterationText strong{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.iterationText .badge,.iterationLinks .badge{flex:none;color:#414fbb;background:#e1e6ff;font-weight:600}
+.iterationText small{display:block;color:#55638b;line-height:1.55;margin-top:5px}
+.iterationLinks{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:-6px 0 14px}
+.iterationLinks button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.previousBody h3{font-size:15px;color:var(--green);padding-block:8px;border-bottom:1px solid #e3e7f6}
+.previousBody .mdBody{font-size:14px;overflow-wrap:anywhere}
+/* Antigravity-directed tasks */
+.modes{grid-template-columns:repeat(3,minmax(0,1fr))}
+.mode[data-do=direct]:not(.selected) .glyph{color:#8e5315;background:#fff0d8}
+#home:not(.directing) #directionOptions,#home.directing .prefs{display:none}
+.limits{display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:12px}
+.limits label,.workAccess label{min-width:0;font-size:13px;font-weight:600}
+.limits :is(input,select){margin-top:6px;padding:8px 11px;font-weight:400;height:38px}
+.limits input:disabled{color:#94a0b8;background:#f1f3f8}
+#timeHint,#projectPath{display:block;line-height:1.5;margin-top:6px;overflow-wrap:anywhere}
+.workAccess{margin:12px 0 15px;border:1px solid #e0e5f3;background:#f7f9ff;border-radius:10px;padding:10px 12px}
+.workAccess label{display:flex;align-items:center;gap:8px}
+.workAccess input{width:16px;height:16px;margin:0;accent-color:var(--green)}
+.workAccess:has(:checked){background:#fff8e9;border-color:#ecd29c}
+.commandStatus{display:flex;align-items:center;gap:9px 20px;flex-wrap:wrap;border-radius:9px;padding:12px 15px;background:#ebefff;color:#3b478a;font-size:13px;margin-bottom:15px;overflow-wrap:anywhere}
+.commandStatus span:last-child{margin-left:auto}
+#home.directing .editor{min-height:150px}
+@media(max-width:1160px){.modes{gap:10px}.mode{padding-inline:12px;gap:10px}.mode small{font-size:11.5px}.mode .glyph{width:33px;height:33px}}
+@media(max-width:1040px){.mode small,.mode em,.mode.selected em{display:none}.mode{justify-content:center}.limits{gap:6px}.limits :is(input,select){padding-inline:6px}}
