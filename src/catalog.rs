@@ -327,7 +327,9 @@ pub fn list(i: usize) -> Vec<Value> {
                 if let Some(x) = id.and_then(|id| items.get_mut(&id)) {
                     if field(x, "title").starts_with("任务类型为") {
                         x["title"] = j["title"].clone();
-                        x["project"] = json!("合议");
+                        if field(x, "project").is_empty() {
+                            x["project"] = json!("合议");
+                        }
                         x["preview"] = json!(false)
                     }
                 }
@@ -602,6 +604,14 @@ pub fn bind(j: &mut Job) -> Result<()> {
     j.options.check()?;
     for i in 0..if j.codex_only { 1 } else { 2 } {
         let (mode, m, e) = j.options.settings(i);
+        if let Some(selected) = &j.projects[i] {
+            ensure!(j.routes[i] == "cli", "项目新会话只能通过自动调用接入");
+            let p = crate::projects::resolve(i, selected)?;
+            if j.pins[i].is_empty() {
+                j.captions[i] = format!("{} / 新会话", p.name);
+            }
+            j.projects[i] = Some(p);
+        }
         let r = identify(&j.pins[i], i, &j.routes[i], mode)?;
         if r == "cli" {
             process::exe(&j.options, i)?;

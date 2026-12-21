@@ -250,6 +250,8 @@ pub struct Job {
     pub group_name: String,
     pub captions: [String; 2],
     pub pins: [String; 2],
+    #[serde(skip_serializing_if = "crate::projects::empty")]
+    pub projects: crate::projects::Targets,
     pub routes: [String; 2],
     pub rounds: u32,
     pub editor: usize,
@@ -288,7 +290,13 @@ impl Job {
                 self.pins[i].is_empty() || valid(&self.pins[i]),
                 "会话 ID 无效"
             );
-            if self.pins[i].is_empty()
+            if self.projects[i].is_some() {
+                ensure!(
+                    self.pins[i].is_empty() && !self.demo,
+                    "项目新会话不能同时指定已有会话 ID"
+                );
+                self.routes[i] = "cli".into();
+            } else if self.pins[i].is_empty()
                 || !(self.routes[i] == "cli" || (i == 1 && self.routes[i] == "app"))
             {
                 self.routes[i].clear()

@@ -463,8 +463,7 @@ fn pdf_text() {
     assert!(!files::import(&file).unwrap().content.is_empty())
 }
 
-#[test]
-fn queue_matches_only_final_and_exact_client() {
+fn fixture_db(p: &std::path::Path, sql: &str) {
     use std::ffi::{CString, c_char, c_void};
     #[link(name = "winsqlite3", kind = "raw-dylib")]
     unsafe extern "C" {
@@ -478,18 +477,8 @@ fn queue_matches_only_final_and_exact_client() {
         ) -> i32;
         fn sqlite3_close(db: *mut c_void) -> i32;
     }
-    let p = std::env::temp_dir().join(uid());
     let name = CString::new(p.to_str().unwrap()).unwrap();
-    let (id, client) = (guid(), guid());
-    let sql=CString::new(format!(r#"
- create table thread_turns(thread_id,turn_id,status,first_user_item_id,final_agent_item_id,rollout_ordinal);
- create table thread_items(thread_id,turn_id,item_id,item_type,item_json);
- insert into thread_turns values ('{id}','one','completed','u','f',1),('{id}','two','completed','u','f',2);
- insert into thread_items values ('{id}','one','u','userMessage','{{"clientId":"{client}"}}'),
- ('{id}','one','f','agentMessage','{{"type":"agentMessage","phase":"final_answer","text":"RESULT"}}'),
- ('{id}','one','other','agentMessage','{{"type":"agentMessage","text":"ignore"}}'),
- ('{id}','two','u','userMessage','{{"clientId":"other","text":"{client}"}}');
- "#)).unwrap();
+    let sql = CString::new(sql).unwrap();
     let mut db = std::ptr::null_mut();
     unsafe {
         assert_eq!(sqlite3_open(name.as_ptr(), &mut db), 0);
@@ -503,6 +492,26 @@ fn queue_matches_only_final_and_exact_client() {
         sqlite3_close(db);
         assert_eq!(rc, 0);
     }
+}
+
+#[test]
+fn queue_matches_only_final_and_exact_client() {
+    let p = std::env::temp_dir().join(uid());
+    let (id, client) = (guid(), guid());
+    fixture_db(
+        &p,
+        &format!(
+            r#"
+ create table thread_turns(thread_id,turn_id,status,first_user_item_id,final_agent_item_id,rollout_ordinal);
+ create table thread_items(thread_id,turn_id,item_id,item_type,item_json);
+ insert into thread_turns values ('{id}','one','completed','u','f',1),('{id}','two','completed','u','f',2);
+ insert into thread_items values ('{id}','one','u','userMessage','{{"clientId":"{client}"}}'),
+ ('{id}','one','f','agentMessage','{{"type":"agentMessage","phase":"final_answer","text":"RESULT"}}'),
+ ('{id}','one','other','agentMessage','{{"type":"agentMessage","text":"ignore"}}'),
+ ('{id}','two','u','userMessage','{{"clientId":"other","text":"{client}"}}');
+ "#
+        ),
+    );
     let row = queue::lookup(&p, &id, &client).unwrap().unwrap();
     assert_eq!(row.turn, "one");
     assert_eq!(row.answer, "RESULT");
@@ -510,8 +519,7 @@ fn queue_matches_only_final_and_exact_client() {
     fs::remove_file(p).unwrap();
 }
 
-#[test]
-fn save_reload_rename_and_delete_session_pair() {
+fn isolated_catalog(test: &str) -> bool {
     // Re-run just this test in an isolated folder with synthetic client catalogs.
     if std::env::var_os("CONCORD_CHILD_FIXTURE").is_none() {
         let dest = std::env::temp_dir().join(uid());
@@ -530,18 +538,23 @@ fn save_reload_rename_and_delete_session_pair() {
             .env("USERPROFILE", &dest)
             .env("CODEX_HOME", dest.join(".codex"))
             .current_dir(&dest)
-            .args([
-                "--exact",
-                "tests::save_reload_rename_and_delete_session_pair",
-            ])
+            .args(["--exact", test])
             .status()
             .unwrap();
         fs::remove_dir_all(dest).unwrap();
         assert!(status.success());
-        return;
+        return false;
     }
     assert_eq!(home().file_name(), catalog::profile().file_name());
     assert!(home().join("pair-test.exe").is_file());
+    true
+}
+
+#[test]
+fn save_reload_rename_and_delete_session_pair() {
+    if !isolated_catalog("tests::save_reload_rename_and_delete_session_pair") {
+        return;
+    }
     assert!(!home().join("会话组合.json").exists());
     let pins = [guid(), guid()];
     write(
@@ -577,4 +590,121 @@ fn save_reload_rename_and_delete_session_pair() {
     assert_eq!(x["item"]["name"], "新名称");
     catalog::change("delete", &json!({"id":id})).unwrap();
     assert!(catalog::groups().unwrap().is_empty());
+}
+
+#[test]
+fn project_targets_are_not_session_ids() {
+    use crate::projects::Project;
+    let mut job = test_job(false, 1);
+    assert!(json!(job).get("projects").is_none());
+    job.demo = false;
+    job.projects[0] = Some(Project {
+        id: guid(),
+        name: "工程".into(),
+        root: home().display().to_string(),
+    });
+    job.pins[0] = guid();
+    assert!(job.init().is_err());
+    job.pins[0].clear();
+    job.pins[1] = guid();
+    job.routes[1] = "app".into();
+    job.init().unwrap();
+    assert_eq!(job.routes, ["cli", "app"]);
+    let id = guid();
+    runner::accept(&mut job, 0, 0, "初稿", &id).unwrap();
+    let mut saved: Job = serde_json::from_value(json!(job)).unwrap();
+    assert_eq!(saved.projects, job.projects);
+    assert_eq!(saved.captions[0], "工程 / 示例课题");
+    assert!(runner::accept(&mut saved, 1, 0, "其他会话", &guid()).is_err());
+    runner::accept(&mut saved, 1, 0, "互评", &id).unwrap();
+    assert_eq!(saved.pins, job.pins);
+}
+
+#[test]
+fn project_catalog_and_resume() {
+    use crate::projects;
+    if !isolated_catalog("tests::project_catalog_and_resume") {
+        return;
+    }
+    let c = catalog::codex();
+    let a = catalog::profile().join(".gemini/config/projects");
+    let first = home().join("工程 A");
+    let second = home().join("工程 B");
+    for p in [&first, &second, &c] {
+        fs::create_dir_all(p).unwrap();
+    }
+    let escape = |p: &PathBuf| p.to_string_lossy().replace('\'', "''");
+    fixture_db(&c.join("state_1.sqlite"),&format!("
+        CREATE TABLE projects(id,name,position);
+        CREATE TABLE project_roots(project_id,path,position);
+        INSERT INTO projects VALUES('demo','同名项目',0),('other','同名项目',1);
+        INSERT INTO project_roots VALUES('demo','{}',1),('demo','{}',0),('other','{}',0),('other','missing',1);
+    ",escape(&second),escape(&first),escape(&home())));
+    let agid = guid();
+    for id in [
+        &agid,
+        "default-cli-project",
+        "outside-of-project",
+        "--other",
+    ] {
+        save(
+            &a.join(format!("{id}.json")),
+            &json!({"id":id,"name":"协作"}),
+        )
+        .unwrap();
+    }
+    let roots = projects::list(0).unwrap();
+    assert_eq!(roots.len(), 3);
+    assert_ne!(roots[0].id, roots[2].id);
+    let mut item = roots[1].clone();
+    assert_eq!(PathBuf::from(&item.root), second);
+    item.root = home().display().to_string();
+    assert!(projects::resolve(0, &item).is_err());
+    let ag = projects::list(1).unwrap();
+    assert_eq!(ag.len(), 1);
+    let mut j = test_job(true, 1);
+    j.demo = false;
+    j.projects = [Some(roots[1].clone()), Some(ag[0].clone())];
+    j.options.mode_a = "desktop".into();
+    let exe = std::env::current_exe().unwrap().display().to_string();
+    j.options.codex = exe.clone();
+    j.options.agy = exe;
+    j.init().unwrap();
+    catalog::bind(&mut j).unwrap();
+    assert_eq!(j.routes, ["cli", "cli"]);
+    let tmp = home().join("scratch");
+    let mut args = vec![];
+    assert_eq!(process::project_context(&j, 0, &tmp, &mut args), second);
+    assert!(args.is_empty());
+    assert_eq!(process::project_context(&j, 1, &tmp, &mut args), tmp);
+    assert_eq!(args, ["--project", &agid]);
+    let ids = [guid(), guid()];
+    write(
+        &c.join(format!("sessions/rollout-example-{}.jsonl", ids[0])),
+        "",
+    )
+    .unwrap();
+    write(
+        &catalog::ag(false).join(format!("conversations/{}.db", ids[1])),
+        "",
+    )
+    .unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        runner::accept(&mut j, 0, i, "答复", id).unwrap();
+    }
+    j.persist().unwrap();
+    let mut resumed = Job::read(&j.id).unwrap();
+    catalog::bind(&mut resumed).unwrap();
+    assert_eq!(resumed.pins, ids);
+    let mut args = vec![];
+    assert_eq!(
+        process::project_context(&resumed, 0, &tmp, &mut args),
+        second
+    );
+    assert_eq!(process::project_context(&resumed, 1, &tmp, &mut args), tmp);
+    assert!(args.is_empty());
+    fs::remove_dir(second).unwrap();
+    assert!(catalog::bind(&mut resumed).is_err());
+    fs::remove_file(a.join(format!("{agid}.json"))).unwrap();
+    assert!(projects::resolve(1, &ag[0]).is_err());
 }

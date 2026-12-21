@@ -1,18 +1,30 @@
-# 合议 · Concord v1.0
+# 合议 · Concord v1.1
 
 在 Windows 上让 Codex 和 Antigravity 围绕同一个题目独立作答、相互评审，并保留每一步的可公开答复。合议是独立的本地客户端，使用 Rust、Win32 与 WebView2 构建。
+
+[下载 Windows x64 免安装版](https://github.com/boy-new-2019/Concord/releases/download/v1.1/Concord-v1.1-windows-x64.zip) · [发布说明与 SHA-256 校验文件](https://github.com/boy-new-2019/Concord/releases/tag/v1.1)
 
 ![新建协作任务](docs/home.png)
 
 ## 开始使用
 
-1. 将 `Concord.exe` 和微软提供的 x64 `WebView2Loader.dll` 放在同一个可写目录，确保本机已有 WebView2 运行时。第一次使用可以先点左下角的「离线演示」。演示只跑一轮预设内容。
+1. 将 Windows 压缩包完整解压到可写目录，保留同目录下的 `WebView2Loader.dll`，双击 `Concord.exe`。需要 Microsoft Edge WebView2 Runtime。第一次使用可以先点左下角的「离线演示」。演示只跑一轮预设内容。
 2. 打开「连接设置」，检查已登录的 Codex 与 Antigravity 命令行程序。可手选本机已有的 EXE。自动调用时请先确认每端的登录状态和用量。
-3. 在首页选择「双向研讨」或「协同写作」。按项目、会话标题或完整 ID 选择会话，也可留空创建新会话。两端可分别指定模型和推理强度。选定两个已有会话后，可以保存为命名组合。
+3. 在首页选择「双向研讨」或「协同写作」。点击任一端的会话栏，选择「已有会话」或「在项目中新建」。也可保留默认设置。两端可分别指定模型和推理强度。选定两个已有会话后，可以保存为命名组合。
 4. 填写要求或添加材料，设置 1 至 10 轮和汇总方。正式运行会向两端提交内容，可能产生服务费用。界面显示预计答复数。
 5. 在「逐步记录」对照双方答复。拖动左侧栏边缘、页面右缘或两篇答复之间的分隔条调宽，双击复位。也可选中分隔条后用方向键微调，按 Enter 复位。
 
 ![离线演示中的双栏阅读](docs/reader.png)
+
+## 在已有项目中新建会话
+
+![选择已有项目和工作目录](docs/project-picker.png)
+
+1. 点击 Codex 或 Antigravity 的会话栏，切到「在项目中新建」，搜索项目，点选后按「使用新会话」。两端可独立选择，也能一端新建、一端继续原会话。
+2. Codex 按本机登记的项目根目录启动。多个目录分行显示，选一个作为工作目录。Antigravity 通过 CLI 的 `--project` 选定项目 ID，创建的是 CLI 会话。要继续桌面原会话，请使用「已有会话」。
+3. 核对项目和模型，确认下发任务。首条任务会创建新会话，不会发送到项目里的旧会话。项目内的指令及访问规则仍可能生效。后续轮次和断点续接使用返回的会话 ID，拿到两端 ID 后即可保存组合。
+
+项目列表只读取本机客户端登记信息，支持没有历史会话的项目。Codex 不可用的根目录不会列出。若所选项目在开始前失效，合议会停止下发。选取项目本身不产生模型请求。手动接入模式下显式选择项目，会对该端使用自动调用。
 
 ## 两种工作流
 
@@ -43,9 +55,9 @@
 .\build.ps1 -Loader 'D:\SDK\x64\WebView2Loader.dll' -TestUI
 ```
 
-输出位于 `dist/Concord-v1.0/`。加上 `-TestUI` 时另建临时演示目录，分别验证主窗口和只读阅读器。可在已有 Windows GNU 环境中直接执行 `cargo build --locked --offline --release`。测试时将 Loader 所在目录加入当前进程的 PATH。
+输出位于 `dist/Concord-v1.1/`。加上 `-TestUI` 时另建临时演示目录，分别验证主窗口和只读阅读器。可在已有 Windows GNU 环境中直接执行 `cargo build --locked --offline --release`。测试时将 Loader 所在目录加入当前进程的 PATH。
 
-构建和回退细节见 [v1.0 版本说明](docs/RELEASE-v1.0.md)。前端内嵌的 markdown-it、KaTeX 及其依赖的许可说明见 [第三方声明](ui/vendor/NOTICES.txt)。仓库没有附带模型程序、登录文件或 WebView2 二进制文件。
+构建和回退细节见 [v1.1 版本说明](docs/RELEASE-v1.1.md)。前端内嵌的 markdown-it、KaTeX 及其依赖的许可说明见 [第三方声明](ui/vendor/NOTICES.txt)。仓库没有附带模型程序、登录文件或 WebView2 二进制文件。
 
 ## 许可证
 

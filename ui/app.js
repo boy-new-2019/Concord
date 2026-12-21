@@ -84,7 +84,7 @@ function prefs(){
  for(let i=0;i<2;i++){const sel=$('#mode'+i);sel.value=desk(i)?'desktop':'auto';sel.onchange=()=>{$('#auto'+i).hidden=sel.value==='desktop';$('#desk'+i).hidden=sel.value==='auto';$('#desk'+i).nextElementSibling.hidden=sel.value==='desktop'};sel.onchange()}health();
 }
 function guide(){
- modal('使用指南','<h3>1　选择连接</h3><p>自动调用使用本机 Codex 和 Antigravity CLI 的登录与额度。默认每个任务新建两个会话，全程沿用。点击两端的会话名，可按项目或标题筛选。选择两端并分别设置模型和推理强度后，点「保存组合」。以后在首页直接选组合即可。临时调整不会覆盖组合。Antigravity 桌面 ID 需在 Automations 启用合议组件，CLI ID 可直接恢复。请避免同时在同一会话手动发言。想沿用桌面所选模型，可在连接设置中选择桌面会话，按任务页提示接入。</p><h3>2　添加任务与材料</h3><p>支持 TXT、MD、DOCX、PDF、TeX、Bib、CSV 和 JSON。点击附件名可预览提取的文本。请自行核对表格、公式、引用和扫描页，图片不会发送。只添加有权与双方共享的资料。</p><h3>3　设定轮次</h3><p>首轮之前双方独立作答。每轮先各自评审，再各自修订。最后由指定一方合并，双方审同一份文本。若有保留，多进行一次修改与复核。仍有分歧时，结果显示“待复核”。两端同意不代表事实已经查证。</p><h3>4　暂停与交付</h3><p>暂停会等当前步骤结束。中断会停止本机命令或等待，无法撤回已经发送的消息。选择记录后可以继续，已保存答复会复用。最终可导出 Markdown、基础 Word 和纯文本。</p><h3>5　阅读与对照</h3><p>拖动两篇答复之间的竖条来分配宽度，拖最右侧的竖条调整整个阅读区。双击可分别恢复平分和铺满。任务记录栏也能拖动，左上角按钮可以收起它。</p><p>点「目录」跳转到标题，点每栏右上角的展开图标单独阅读。点「专注阅读」可以隐藏其他信息，按 Esc 逐层返回。「原文」显示 Markdown 源码。复制答复保留原文，点击正文链接会复制网址。</p><h3>存储与隐私</h3><p>任务和提取的材料以明文保存在应用目录下的“任务记录”。两端产品可能各自保存会话。离线演示使用固定样例，不会把输入发送给模型。</p>',btn('close','知道了','primary'));
+ modal('使用指南','<h3>1　选择连接</h3><p>自动调用使用本机 Codex 和 Antigravity CLI 的登录与额度。点击任一端的会话栏，选择「已有会话」或「在项目中新建」。选好项目后点击「使用新会话」，确认下发首条任务时才会创建。Codex 使用选定的根目录，Antigravity CLI 使用项目 ID。可分别设置两端，也可留空自动新建。后续轮次沿用首轮会话。选择两端并分别设置模型和推理强度后，点「保存组合」。以后在首页直接选组合即可。临时调整不会覆盖组合。Antigravity 桌面 ID 需在 Automations 启用合议组件，CLI ID 可直接恢复。请避免同时在同一会话手动发言。想沿用桌面所选模型，可在连接设置中选择桌面会话，按任务页提示接入。</p><h3>2　添加任务与材料</h3><p>支持 TXT、MD、DOCX、PDF、TeX、Bib、CSV 和 JSON。点击附件名可预览提取的文本。请自行核对表格、公式、引用和扫描页，图片不会发送。只添加有权与双方共享的资料。</p><h3>3　设定轮次</h3><p>首轮之前双方独立作答。每轮先各自评审，再各自修订。最后由指定一方合并，双方审同一份文本。若有保留，多进行一次修改与复核。仍有分歧时，结果显示“待复核”。两端同意不代表事实已经查证。</p><h3>4　暂停与交付</h3><p>暂停会等当前步骤结束。中断会停止本机命令或等待，无法撤回已经发送的消息。选择记录后可以继续，已保存答复会复用。最终可导出 Markdown、基础 Word 和纯文本。</p><h3>5　阅读与对照</h3><p>拖动两篇答复之间的竖条来分配宽度，拖最右侧的竖条调整整个阅读区。双击可分别恢复平分和铺满。任务记录栏也能拖动，左上角按钮可以收起它。</p><p>点「目录」跳转到标题，点每栏右上角的展开图标单独阅读。点「专注阅读」可以隐藏其他信息，按 Esc 逐层返回。「原文」显示 Markdown 源码。复制答复保留原文，点击正文链接会复制网址。</p><h3>存储与隐私</h3><p>任务和提取的材料以明文保存在应用目录下的“任务记录”。两端产品可能各自保存会话。离线演示使用固定样例，不会把输入发送给模型。</p>',btn('close','知道了','primary'));
 }
 function solo(s){return ['merge','fix'].includes(s.kind)}
 function actors(s){return solo(s)?[job.editor]:[0,1]}
@@ -138,7 +138,7 @@ function render(){
  if($('#stage'))$('#stage').onchange=e=>{pick=+e.target.value;render()};
 }
 function run(demo){
- starting=true;update();post('start',{job:{brief:demo?'示例':brief.value.trim(),sources:demo?[]:files,rounds,writing,editor:+$('#editor').value,demo,pins,routes,captions,options:tune,groupName:currentPair()?(currentPair().name+(groupChanged()?'（本次调整）':'')):''}});
+ starting=true;update();post('start',{job:{brief:demo?'示例':brief.value.trim(),sources:demo?[]:files,rounds,writing,editor:+$('#editor').value,demo,pins,routes,captions,projects,options:tune,groupName:currentPair()?(currentPair().name+(groupChanged()?'（本次调整）':'')):''}});
 }
 function example(){
  brief.value=writing?'为研究组撰写一篇 800 字左右的中文短文，讨论如何设计可复现的消融实验。用一个明确标注为假设的例子说明对照组、变量和评价指标。不要虚构实验结果与引用。':'研究组每周有一次 60 分钟例会。怎样把会议缩短到 30 分钟，同时保留充分的技术讨论？请比较不同安排，给出可试行两周的具体方案和评价标准。';update();brief.focus();
@@ -151,7 +151,7 @@ function begin(resume=false){
  const bound=resume?job.pins:pins;
  if(checks.some((x,i)=>!x.ok&&!bound[i])){prefs();say('请先检查未就绪的一端，或选用桌面会话。');return}
  let n=resume?job.rounds:rounds;
- modal(resume?'继续此任务':'确认下发任务','<p>将把任务、附件提取文本与后续答复交给两端处理。请确认材料可以共享。'+(resume?'本次保留原会话、模型和强度，使用最新路径与超时。已有答复不会重复生成。':'本次 '+n+' 轮，预计 '+(4*n+5)+' 次答复，最多 '+(4*n+8)+' 次，使用双方账号额度。')+'</p>'+(resume?(job.groupName?'<p>组合 '+esc(job.groupName)+'</p>':''):(currentPair()?'<p>组合 '+esc(currentPair().name)+(groupChanged()?'（本次调整）':'')+'</p>':''))+pairSummary(bound,resume?job.captions:captions,resume?job.options:tune,resume?job.routes:routes)+'<p>材料共 '+(resume?job.sources:files).length+' 份。'+(bound.some(Boolean)?'指定的原会话会继续保留上下文。请核对 ID，并确保没有其他任务同时占用这些会话。':(desk(0)||desk(1))?'请在开始后复制桌面接入指令。':'可以在任务页随时暂停。')+'</p>',btn('close','取消')+btn(resume?'continue':'confirm','确认开始','primary'));
+ modal(resume?'继续此任务':'确认下发任务','<p>将把任务、附件提取文本与后续答复交给两端处理。请确认材料可以共享。'+(resume?'本次保留原会话、模型和强度，使用最新路径与超时。已有答复不会重复生成。':'本次 '+n+' 轮，预计 '+(4*n+5)+' 次答复，最多 '+(4*n+8)+' 次，使用双方账号额度。')+'</p>'+(resume?(job.groupName?'<p>组合 '+esc(job.groupName)+'</p>':''):(currentPair()?'<p>组合 '+esc(currentPair().name)+(groupChanged()?'（本次调整）':'')+'</p>':''))+pairSummary(bound,resume?job.captions:captions,resume?job.options:tune,resume?job.routes:routes,resume?job.projects:projects)+'<p>材料共 '+(resume?job.sources:files).length+' 份。'+(bound.some(Boolean)?'指定的原会话会继续保留上下文。请核对 ID，并确保没有其他任务同时占用这些会话。':(resume?job.routes.includes('manual'):[0,1].some(manualSeat))?'请在开始后复制桌面接入指令。':'可以在任务页随时暂停。')+'</p>',btn('close','取消')+btn(resume?'continue':'confirm','确认开始','primary'));
 }
 brief.addEventListener('input',update);
 document.addEventListener('click',e=>{
@@ -166,6 +166,22 @@ document.addEventListener('click',e=>{
  case 'expandDoc':expandToggle(el.dataset.docid);break;
  case 'copyCode':post('copy',{text:el.closest('.codeBox').querySelector('code').textContent});break;
  case 'pin':pinPanel(i);break;
+ case 'existingSession':showPicker(false);break;
+ case 'newSession':{
+  const filter=$('#projectFilter').value;
+  if(filter&&projectRows.some(p=>p.name===filter)&&!$('#projectSearch').value){
+   $('#projectSearch').value=filter;drawProjectList();
+  }
+  showPicker(true);break;
+ }
+ case 'pickProject':{
+  projectPick=projectRows[i];
+  for(const row of $$('#projectList .projectChoice')){
+   const selected=+row.dataset.i===i;
+   row.setAttribute('aria-pressed',String(selected));
+  }
+  $('[data-do=setPin]').disabled=!projectPick;break;
+ }
  case 'clearPin':acceptPin(true);break;
  case 'usePin':selection=options.find(x=>x.id===id&&x.route===target);drawOptions();break;
  case 'setPin':acceptPin(false);break;
@@ -237,7 +253,8 @@ window.chrome.webview.addEventListener('message',({data:{kind,data:x}})=>{
  case 'models':catalog=x;modelsLoaded=true;drawModels();if($('#toast').innerText==='正在刷新模型目录…')say('已更新模型目录');break;
  case 'groups':groups=x;drawGroups();break;
  case 'groupChanged':onGroups(x);break;
- case 'sessions':if(modalType==='pin'&&x.seat===pinSeat){
+ case 'projects':receiveProjects(x);break;
+ case 'sessions':if(modalType==='pin'&&x.seat===pinSeat&&x.ticket===pickerTicket){
   options=x.listing;loaded=true;
   const typed=$('#pinValue').value.trim().toLowerCase();
   selection=options.find(row=>typed?row.id===typed:row.id===pins[pinSeat]&&(!routes[pinSeat]||row.route===routes[pinSeat]))||null;

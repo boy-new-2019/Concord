@@ -265,6 +265,23 @@ impl std::fmt::Display for WriterConflict {
     }
 }
 impl std::error::Error for WriterConflict {}
+// The output file always stays with the task. Only the agent's work context changes.
+pub(crate) fn project_context<'a>(
+    j: &'a Job,
+    i: usize,
+    work: &'a Path,
+    args: &mut Vec<&'a str>,
+) -> &'a Path {
+    if let Some(project) = &j.projects[i] {
+        if i == 0 {
+            return Path::new(&project.root);
+        }
+        if j.pins[i].is_empty() {
+            args.extend(["--project", &project.id]);
+        }
+    }
+    work
+}
 pub fn call(j: &Job, i: usize, body: &str, stop: &AtomicBool) -> Result<(String, String)> {
     let bin = exe(&j.options, i)?;
     let id = &j.pins[i];
@@ -299,6 +316,7 @@ pub fn call(j: &Job, i: usize, body: &str, stop: &AtomicBool) -> Result<(String,
             "--disable-slash-commands",
         ]
     };
+    let cwd = project_context(j, i, &dir, &mut args);
     let models = model_args(&j.options, i);
     args.extend(models.iter().map(String::as_str));
     if !fresh {
@@ -313,14 +331,7 @@ pub fn call(j: &Job, i: usize, body: &str, stop: &AtomicBool) -> Result<(String,
         format!("{}\n", json!({"event":"user","message":{"content":body}}))
     };
     let res = (|| {
-        let r = run(
-            &bin,
-            &args,
-            &dir,
-            &input,
-            j.options.minutes * 60,
-            Some(stop),
-        )?;
+        let r = run(&bin, &args, cwd, &input, j.options.minutes * 60, Some(stop))?;
         if r.code != 0 {
             if i == 0 && !fresh && conflict(id, &format!("{}\n{}", r.err, r.out), &r.out) {
                 return Err(anyhow!(WriterConflict));

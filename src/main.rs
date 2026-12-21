@@ -6,6 +6,7 @@ mod desktop;
 mod files;
 mod model;
 mod process;
+mod projects;
 mod queue;
 mod runner;
 #[cfg(test)]

@@ -1,4 +1,4 @@
-/* Concord v1.0 — shared shell, setup and reading surfaces */
+/* Concord v1.1 — shared shell, setup and reading surfaces */
 :root{--ink:#1d2540;--soft:#626d85;--muted:#65708b;--line:#e0e4ef;--green:#4654c8;--tint:#eef0ff;--page:#f6f7fc;--jade:#0c816f;--shadow:0 3px 10px #24296505}
 body{color-scheme:light;background:var(--page)}
 button:hover,button.accent:hover,.hist:hover,.bundleBar .accent:hover{background:#e9edff;color:#3743a6}
@@ -116,3 +116,34 @@ textarea::placeholder,input::placeholder,.tools small{color:#758099}
 .jobpins [data-do="copyId"] b{white-space:nowrap}
 .grip:after{background:#abb7d0}
 .grip:is(:hover,:focus-visible):before,.grip:is(:hover,:focus-visible):after{background:#5968d5}
+
+/* Place an independent new session in a registered project. */
+.pinSwitch{display:flex;align-items:center;gap:5px;padding:4px;background:#f2f4fa;border-radius:10px;margin-bottom:16px}
+.pinSwitch button{flex:1;color:var(--soft);font-weight:550;min-height:36px;border-radius:7px}
+.pinSwitch button[aria-pressed=true]{color:var(--green);background:white;box-shadow:0 1px 4px #1822521f}
+#existingSession[hidden],#newSession[hidden]{display:none}
+.projectSearch{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+.projectSearch input{margin:0;flex:1;min-width:0}
+#projectCount{color:var(--soft);min-width:3em;text-align:right}
+#projectList{height:clamp(185px,38vh,412px);border:1px solid var(--line);border-radius:10px;overflow:auto;scrollbar-gutter:stable}
+#projectList p{padding:14px;color:var(--soft)}
+.projectChoice{width:100%;display:flex;justify-content:flex-start;align-items:center;gap:12px;padding:12px 15px;border:0;border-radius:0;text-align:left}
+.projectChoice+.projectChoice{border-top:1px solid #eceef5}
+.projectChoice i{color:#657397;width:30px;height:30px;border-radius:8px;background:var(--page);display:grid;place-items:center;flex:none}
+.projectChoice>div{flex:1;min-width:0}
+.projectChoice b,.projectChoice small{display:block;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.projectChoice b{font-size:14px;font-weight:600}
+.projectChoice small{font-size:12px;color:var(--soft);margin-top:2px}
+.projectChoice[aria-pressed=true]{background:var(--tint);box-shadow:inset 3px 0 var(--green)}
+.projectChoice[aria-pressed=true] i{color:var(--green);background:white}
+.projectChoice[aria-pressed=true]::after{content:'已选择';color:var(--green);font-weight:600;font-size:12px}
+.projectChoice:focus-visible{outline-offset:-3px}
+.projectHint{display:flex;align-items:flex-start;gap:7px;color:var(--soft);font-size:13px;line-height:1.65;margin-top:14px}
+.projectHint i{color:var(--green);flex:none;margin-top:3px}
+.pairSummary .projectSummary{display:block;white-space:normal;overflow-wrap:anywhere}
+dialog:has(.pinSwitch) .foot button:first-child{margin-right:auto;color:var(--soft)}
+@media(max-height:780px){
+ dialog:has(.pinSwitch) .dialogBody{padding-block:12px}
+ .pinSwitch{margin-bottom:10px}
+ #projectList,#localIds{height:clamp(150px,calc(85vh - 352px),300px)}
+}

@@ -1,3 +1,5 @@
+let projects=[null,null];
+const manualSeat=i=>!pins[i]&&!projects[i]&&desk(i);
 let pins=['',''],pinSeat=0,options=[],bridge={},selection=null,loaded=false;
 let routes=['',''],captions=['',''],groups=[],groupId='',groupDraft=null,takeGroup=false;
 let catalog={codex:[],agy:[],live:false},modelsLoaded=false,modelsReady=false;
@@ -34,16 +36,16 @@ function drawPins(){
  const dirty=groupChanged();$('#dirty').hidden=!dirty;
  $('[data-do=saveGroup]').textContent=groupId?'另存 / 更新':'保存组合';
  $$('.pin').forEach((el,i)=>{
-  const label=pins[i]?(captions[i]||shortId(pins[i])):desk(i)?'手动接入':'选择会话或新建';
-  el.title=pins[i]?label+'\n'+pins[i]:'点击按项目、会话名称或 ID 查找，留空则新建并沿用';
-  el.innerHTML=who(i)+'<span class="'+(pins[i]?'hasPin':'')+'">'+esc(label)+'</span>'+icon('next');
+  const label=projects[i]?'新会话 · '+projects[i].name:pins[i]?(captions[i]||shortId(pins[i])):desk(i)?'手动接入':'选择会话或新建';
+  el.title=projects[i]?label+'\n'+projectInfo(projects[i]):pins[i]?label+'\n'+pins[i]:'选择已有会话，或在已有项目中新建会话';
+  el.innerHTML=who(i)+'<span class="'+(pins[i]||projects[i]?'hasPin':'')+'">'+esc(label)+'</span>'+icon('next');
  });
 }
 function drawModels(){
  for(let i=0;i<2;i++){
-  if(!pins[i]&&desk(i)){tune[modelKey(i)]='';tune[levelKey(i)]=''}
+  if(manualSeat(i)){tune[modelKey(i)]='';tune[levelKey(i)]=''}
   const node=$('#choices'+i),saved=tune[modelKey(i)],eff=tune[levelKey(i)],selected=chosen(i);
-  const manual=!pins[i]&&desk(i),unlisted=!!(saved&&!selected);
+  const manual=manualSeat(i),unlisted=!!(saved&&!selected);
   const choices=selected?levels.filter(x=>Object.hasOwn(selected.levels,x)):(i?[]:levels.filter(x=>!['minimal','none'].includes(x)));
   const code=selected?.id||saved;
   const models=opt('',modelsLoaded?'跟随客户端':'加载模型中…',!saved)+listFor(i).map(x=>opt(x.id,x.label,code===x.id)).join('')+(unlisted?opt(saved,saved+'（未列出）',true):'');
@@ -67,7 +69,7 @@ function drawModels(){
   };
  }
  const notes=[];
- if(pins.some((id,i)=>!id&&desk(i)))notes.push('手动接入端由桌面窗口控制模型，绑定会话 ID 后可在此设置。');
+ if([0,1].some(manualSeat))notes.push('手动接入端由桌面窗口控制模型，绑定会话 ID 后可在此设置。');
  if(modelsLoaded&&!catalog.live&&!catalog.refreshing)notes.push(catalog.cached?'Antigravity 刷新超时，正在使用本地模型目录。':'未获取到 Antigravity 模型，请重新检测连接。');
  if(modelsLoaded&&!catalog.codex.length)notes.push('未读取到 Codex 模型目录，请检查登录。');
  if(modelsLoaded&&[0,1].some(i=>tune[modelKey(i)]&&!chosen(i)))notes.push('有模型已不在当前目录中，请重新选择。');
@@ -75,7 +77,7 @@ function drawModels(){
  drawPins();
 }
 function setPair(g){
- groupId=g?.id||'';
+ groupId=g?.id||'';projects=[null,null];
  pins=g?[...g.pins]:['',''];routes=g?[...g.routes]:['',''];captions=g?[...(g.captions||['',''])]:['',''];
  tune=modelCopy(g?.settings||settings);drawGroups();drawModels();
 }
@@ -101,29 +103,81 @@ function drawOptions(){
  $('#picked').textContent=selection?labelFor(selection):'选择会话，或粘贴完整 ID';
  $('#picked').title=selection?selection.id:'';
 }
+// The two panels keep separate drafts. Only the visible panel can commit a selection.
+let pickerTicket=0, projectRows=[], projectPick=null, projectError='', projectReady=false;
+const sameProject=(a,b)=>!!a&&!!b&&a.id===b.id&&a.root===b.root;
+const choosingProject=()=>!$('#newSession').hidden;
+const projectInfo=p=>p.root||'项目 ID  ·  '+p.id;
+function showPicker(fresh){
+ $('#newSession').hidden=!fresh;$('#existingSession').hidden=fresh;
+ $('[data-do=existingSession]').setAttribute('aria-pressed',String(!fresh));
+ $('[data-do=newSession]').setAttribute('aria-pressed',String(fresh));
+ const confirm=$('[data-do=setPin]');
+ confirm.textContent=fresh?'使用新会话':'确定';
+ confirm.disabled=fresh&&!projectPick;
+ $(fresh?'#projectSearch':'#pinValue').focus();
+}
+function drawProjectList(){
+ const q=$('#projectSearch').value.trim().toLowerCase();
+ const rows=projectRows.filter(p=>[p.name,p.root,p.id].join(' ').toLowerCase().includes(q));
+ if(!rows.includes(projectPick))projectPick=null;
+ const empty=!projectReady?'正在读取本机项目…':projectError||(!projectRows.length?'没有可用的项目。请先在客户端打开项目，再重新选择。':'没有匹配的项目，请换个关键词。');
+ $('#projectList').innerHTML=rows.map(p=>{
+  const selected=projectPick===p;
+  return btn('pickProject',icon('folder')+'<div><b>'+esc(p.name)+'</b><small>'+esc(projectInfo(p))+'</small></div>',
+   'projectChoice','aria-pressed="'+selected+'" data-i="'+projectRows.indexOf(p)+'" title="'+esc(projectInfo(p))+'"');
+ }).join('')||'<p>'+esc(empty)+'</p>';
+ $('#projectCount').textContent=projectReady?rows.length+' 项':'';
+ if(choosingProject())$('[data-do=setPin]').disabled=!projectPick;
+}
+function receiveProjects(data){
+ if(modalType!=='pin'||data.seat!==pinSeat||data.ticket!==pickerTicket)return;
+ projectReady=true;projectError=data.error;
+ projectRows=data.items.sort((a,b)=>a.name.localeCompare(b.name,'zh-Hans-CN',{numeric:true})||a.root.localeCompare(b.root));
+ projectPick=projectRows.find(p=>sameProject(p,projects[pinSeat]))||null;
+ drawProjectList();
+}
+function useProject(){
+ if(!projectPick||!projectReady)return;
+ projects[pinSeat]=projectPick;
+ pins[pinSeat]='';routes[pinSeat]='cli';captions[pinSeat]=projectPick.name+' / 新会话';
+ close();drawModels();
+}
 function pinPanel(i){
  pinSeat=i;options=[];loaded=false;selection=null;
- modal('绑定 '+names[i]+' 会话','<div class="findbar"><select id="projectFilter" aria-label="按项目筛选"><option value="">全部项目</option></select><input id="pinValue" autocomplete="off" spellcheck="false" placeholder="搜索项目、会话名称、ID 或日期"></div>'+
+ projectRows=[];projectReady=false;projectPick=null;projectError='';
+ const ticket=++pickerTicket;
+ modal(names[i]+' 会话',
+ '<div class="pinSwitch">'+btn('existingSession',icon('history')+'已有会话')+btn('newSession',icon('plus')+'在项目中新建')+'</div>'+
+ '<div id="existingSession"><div class="findbar"><select id="projectFilter" aria-label="按项目筛选"><option value="">全部项目</option></select><input id="pinValue" autocomplete="off" spellcheck="false" placeholder="搜索项目、会话名称、ID 或日期"></div>'+
  (i?'<div id="bridgeState" class="notes">检测桌面组件中…</div>':'')+
- '<div class="line pickTools"><label><input type="checkbox" id="otherIds">显示子会话及未命名记录</label><small id="total"></small></div><div id="localIds">正在读取会话…</div><div class="selectedLine" id="picked"></div>',btn('clearPin','取消绑定')+btn('setPin','确定','primary'),'pin');
+ '<div class="line pickTools"><label><input type="checkbox" id="otherIds">显示子会话及未命名记录</label><small id="total"></small></div><div id="localIds">正在读取会话…</div><div class="selectedLine" id="picked"></div></div>'+
+ '<div id="newSession" hidden><div class="projectSearch"><input id="projectSearch" autocomplete="off" spellcheck="false" aria-label="搜索已有项目" placeholder="搜索项目名称、'+(i?'项目 ID':'工作目录')+'"><small id="projectCount"></small></div>'+
+ '<div id="projectList">正在读取本机项目…</div><div class="projectHint">'+icon('info')+'<span>确认下发任务时，'+(i?'Antigravity CLI 会按项目 ID':'Codex 会在所选目录')+'创建新会话，后续各轮沿用同一会话。'+(desk(i)?'本次将使用自动调用。':'')+'</span></div></div>',
+ btn('clearPin','清除选择')+btn('close','取消','outline')+btn('setPin','确定','primary'),'pin');
  $('#pinValue').oninput=()=>{const q=$('#pinValue').value.trim().toLowerCase();selection=options.find(x=>x.id===q)||null;drawOptions()};
  $('#projectFilter').onchange=()=>{selection=null;drawOptions()};
  $('#otherIds').onchange=()=>{selection=null;updateProjects();drawOptions()};
- $('#pinValue').focus();post('sessions',{seat:i});if(i)post('bridge');
+ $('#projectSearch').oninput=drawProjectList;
+ showPicker(!!projects[i]);
+ post('projects',{seat:i,ticket});post('sessions',{seat:i,ticket});if(i)post('bridge');
 }
 function acceptPin(clear){
+ if(!clear&&choosingProject()){useProject();return}
  const v=clear?'':selection?.id||$('#pinValue').value.trim().toLowerCase();
  if(!clear&&!v){say('请选择一条会话');return}
  if(v&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)){say('请点击一条会话，或粘贴完整 UUID');return}
  if(v&&!loaded){say('正在读取会话索引，请稍候');return}
  const row=clear?null:selection||options.find(x=>x.id===v);
  if(v&&!row){say('未找到对应的本机会话。请确认 ID 和客户端。');return}
+ projects[pinSeat]=null;
  pins[pinSeat]=v;routes[pinSeat]=row?.route||'';captions[pinSeat]=row?labelFor(row):'';
  if(!v&&desk(pinSeat)){tune[modelKey(pinSeat)]='';tune[levelKey(pinSeat)]=''}
  close();drawModels();
 }
-function pairSummary(ids,labels,o,r){
+function pairSummary(ids,labels,o,r,targets){
  return names.map((name,i)=>'<div class="setting pairSummary"><div class="line">'+who(i)+'<small>'+esc(labelModel(i,o))+'</small></div><b>'+esc(labels?.[i]||(ids[i]?'已指定会话':desk(i)?'手动接入':'新建并沿用'))+'</b>'+
+ (targets?.[i]&&!ids[i]?'<small class="projectSummary">'+esc(projectInfo(targets[i]))+'</small>':'')+
  (ids[i]?'<small>'+esc(byRoute[r?.[i]]||'本机')+' · '+esc(ids[i])+'</small>':'')+'</div>').join('');
 }
 function pinJob(){

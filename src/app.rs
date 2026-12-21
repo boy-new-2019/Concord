@@ -227,13 +227,29 @@ impl App {
                 self.refresh(false)
             }
             "group" => self.send("groupChanged", catalog::change(target, &v["group"])?),
+            "projects" => {
+                let tx = self.tx.clone();
+                let ticket = v["ticket"].clone();
+                thread::spawn(move || {
+                    let (items, error) = match crate::projects::list(i) {
+                        Ok(items) => (items, String::new()),
+                        Err(e) => (Vec::new(), e.to_string()),
+                    };
+                    emit(
+                        &tx,
+                        "projects",
+                        json!({"seat":i,"ticket":ticket,"items":items,"error":error}),
+                    );
+                });
+            }
             "sessions" => {
                 let tx = self.tx.clone();
+                let ticket = v["ticket"].clone();
                 thread::spawn(move || {
                     emit(
                         &tx,
                         "sessions",
-                        json!({"seat":i,"listing":catalog::list(i)}),
+                        json!({"seat":i,"ticket":ticket,"listing":catalog::list(i)}),
                     )
                 });
             }
@@ -311,6 +327,7 @@ impl App {
                         editor: req.editor,
                         rounds: req.rounds,
                         pins: req.pins,
+                        projects: req.projects,
                         captions: req.captions,
                         routes: req.routes,
                         group_name: req.group_name,

@@ -91,7 +91,8 @@ pub fn accept(j: &mut Job, n: usize, i: usize, answer: &str, session: &str) -> R
             "返回会话 ID 不符或缺失，未接纳本次内容"
         );
         if j.pins[i].is_empty() {
-            j.captions[i] = format!("合议 / {}", j.title)
+            let project = j.projects[i].as_ref().map_or("合议", |p| p.name.as_str());
+            j.captions[i] = format!("{} / {}", project, j.title)
         }
         j.pins[i] = id.clone()
     }

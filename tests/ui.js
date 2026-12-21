@@ -26,7 +26,39 @@
    groups=[g];setPair(g);
    ok($('.pin').textContent.includes('示例项目 / 分析')&&$('#groups').value===g.id&&!groupChanged(),'group');
    ok($('#e0').value==='high'&&$('#e1').value==='medium','efforts');
+   const demoProjects=[
+    {name:'项目 1 · 研究计划',id:'planning',root:'D:\\研究计划'},
+    {name:'项目 2 · 论文写作',id:'writing',root:'D:\\论文写作'},
+    {name:'项目 2 · 论文写作',id:'writing',root:'E:\\实验记录'},
+    {name:'项目 3 · 资料整理',id:'notes',root:'D:\\资料整理'}
+   ];
+   const sendList=(seat,items,ticket=pickerTicket)=>receiveProjects({seat,items,ticket,error:''});
+   pinPanel(0);click('newSession');
+   sendList(0,demoProjects,pickerTicket-1);ok(!projectReady,'ignore old project response');
+   sendList(0,demoProjects);ok($$('.projectChoice').length===4&&$('[data-do=setPin]').disabled,'project list');
+   $$('.projectChoice')[1].click();
+   ok(projectPick.root===demoProjects[1].root,'project root');
+   await shot('project-picker');
+   $('#projectSearch').value='实验';$('#projectSearch').oninput();
+   ok(!projectPick&&$('[data-do=setPin]').disabled&&$$('.projectChoice').length===1,'filter clears selection');
+   click('pickProject');click('setPin');
+   ok(!pins[0]&&pins[1]===g.pins[1]&&projects[0].root===demoProjects[2].root&&groupChanged()&&tune.modelC==='alpha','mixed pair');
+   pinPanel(0);sendList(0,demoProjects);ok(choosingProject()&&projectPick===demoProjects[2],'reopen');
+   click('existingSession');close();ok(projects[0].id==='writing','cancel');
+   pinPanel(1);click('newSession');sendList(1,[]);
+   ok($('#projectList').textContent.includes('没有可用')&&$('[data-do=setPin]').disabled,'no projects');
+   sendList(1,[{id:'ag-example',name:'资料库',root:''}]);click('pickProject');click('setPin');
+   ok(!pins.some(Boolean)&&projects[1].id==='ag-example'&&routes.every(x=>x==='cli'),'both new');
+   begin();ok(m.textContent.includes('实验记录')&&m.textContent.includes('ag-example'),'confirm projects');close();
+   pinPanel(1);click('existingSession');
+   options=[{id:'00000000-0000-4000-8000-000000000001',title:'既有会话',route:'app',project:'资料库'}];
+   loaded=true;drawOptions();click('usePin');click('setPin');
+   ok(!projects[1]&&routes[1]==='app'&&!!projects[0],'existing replaces project');
+   setPair(g);ok(!projects.some(Boolean)&&!groupChanged(),'group clears project');
    setPair(null);groups=[];drawGroups();
+   await size(940,670);pinPanel(0);click('newSession');sendList(0,demoProjects);
+   ok(m.scrollWidth<=m.clientWidth+1&&$('#projectList').scrollWidth<=$('#projectList').clientWidth+1,'narrow projects');
+   click('clearPin');ok(!projects.some(Boolean)&&!pins.some(Boolean),'clear projects');
    await size(940,720);ok(fit(),'compact');await shot('compact');
    await size(1640,1050);click('discuss');ok(!writing,'discussion');run(true);
    await ready(()=>job?.status==='approved'&&!busy);
